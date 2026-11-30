@@ -2,6 +2,9 @@ import Fastify from "fastify";
 import { registerBridgeRoutes } from "./routes";
 
 const BRIDGE_PORT = parseInt(process.env.BRIDGE_PORT ?? "3002", 10);
+// Where it listens. Behind a front door on the same server set 127.0.0.1, so the
+// only way in is the front door; unset keeps the old behavior (every address).
+const BRIDGE_HOST = (process.env.BRIDGE_HOST ?? "").trim() || "0.0.0.0";
 const BRIDGE_SECRET = process.env.BRIDGE_SECRET ?? "";
 const WEBHOOK_URL = process.env.WEBHOOK_URL ?? "";
 
@@ -28,10 +31,10 @@ app.get("/health", async () => ({
   timestamp: new Date().toISOString(),
 }));
 
-app.listen({ port: BRIDGE_PORT, host: "0.0.0.0" }, (err) => {
+app.listen({ port: BRIDGE_PORT, host: BRIDGE_HOST }, (err) => {
   if (err) {
     app.log.error(err);
     process.exit(1);
   }
-  console.log(`WhatsApp Bridge running on port ${BRIDGE_PORT}`);
+  console.log(`WhatsApp Bridge running on ${BRIDGE_HOST}:${BRIDGE_PORT}`);
 });
