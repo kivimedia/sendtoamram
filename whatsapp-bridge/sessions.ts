@@ -195,6 +195,38 @@ export async function sendMessage(
   return { ok: true, messageId: result?.key?.id };
 }
 
+/**
+ * Send a file (the monthly report PDF) as a WhatsApp document.
+ * Used when the accountant, or the expenses bot the owner feeds, takes files on WhatsApp.
+ */
+export async function sendDocument(
+  businessId: string,
+  to: string,
+  base64: string,
+  fileName: string,
+  mimetype: string,
+  caption?: string,
+): Promise<{ ok: boolean; messageId?: string }> {
+  const session = getSession(businessId);
+  if (session.status !== "connected" || !session.socket) {
+    throw new Error("Session is not connected");
+  }
+
+  const jid = to.includes("@") ? to : `${to.replace(/^\+/, "")}@s.whatsapp.net`;
+  const document = Buffer.from(base64, "base64");
+  if (document.length === 0) {
+    throw new Error("Empty document");
+  }
+
+  const result = await session.socket.sendMessage(jid, {
+    document,
+    fileName,
+    mimetype,
+    ...(caption ? { caption } : {}),
+  });
+  return { ok: true, messageId: result?.key?.id };
+}
+
 export async function disconnectSession(businessId: string): Promise<void> {
   const session = getSession(businessId);
   if (session.socket) {

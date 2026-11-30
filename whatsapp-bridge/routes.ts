@@ -3,6 +3,7 @@ import {
   startSession,
   getSessionStatus,
   sendMessage,
+  sendDocument,
   disconnectSession,
   listActiveSessions,
 } from "./sessions";
@@ -75,6 +76,27 @@ export function registerBridgeRoutes(app: FastifyInstance, config: BridgeConfig)
       const { businessId } = request.params;
       const { to, text } = request.body;
       return sendMessage(businessId, to, text);
+    },
+  );
+
+  // Send a document (base64 in the body; a monthly report PDF is well under 20 MB)
+  app.post<{
+    Params: { businessId: string };
+    Body: { to: string; base64: string; fileName: string; mimetype?: string; caption?: string };
+  }>(
+    "/sessions/:businessId/send-document",
+    { bodyLimit: 20 * 1024 * 1024 },
+    async (request) => {
+      const { businessId } = request.params;
+      const { to, base64, fileName, mimetype, caption } = request.body;
+      return sendDocument(
+        businessId,
+        to,
+        base64,
+        fileName,
+        mimetype || "application/pdf",
+        caption,
+      );
     },
   );
 

@@ -4,7 +4,8 @@ function getBridgeUrl(): string {
   if (!env.WHATSAPP_BRIDGE_URL) {
     throw new Error("WHATSAPP_BRIDGE_URL is not configured");
   }
-  return env.WHATSAPP_BRIDGE_URL.replace(/\/$/, "");
+  // The live setting was saved with a trailing newline (seen 29-Nov-2026), which broke every call.
+  return env.WHATSAPP_BRIDGE_URL.trim().replace(/\/$/, "");
 }
 
 function getBridgeHeaders(): Record<string, string> {
@@ -71,6 +72,23 @@ export async function bridgeSendText(
   return bridgeFetch(`/sessions/${businessId}/send`, {
     method: "POST",
     body: JSON.stringify({ to, text }),
+  });
+}
+
+/**
+ * Send a file as a WhatsApp document via the bridge (the monthly report PDF).
+ */
+export async function bridgeSendDocument(
+  businessId: string,
+  to: string,
+  file: Buffer,
+  fileName: string,
+  caption?: string,
+  mimetype = "application/pdf",
+): Promise<{ ok: boolean; messageId?: string }> {
+  return bridgeFetch(`/sessions/${businessId}/send-document`, {
+    method: "POST",
+    body: JSON.stringify({ to, base64: file.toString("base64"), fileName, mimetype, caption }),
   });
 }
 

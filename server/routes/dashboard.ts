@@ -36,6 +36,11 @@ const updateDocumentSchema = z.object({
   status: z.enum(["sent", "pending", "review"]).optional(),
 });
 
+const sendMonthlyReportSchema = z.object({
+  month: z.string().regex(/^\d{4}-\d{2}$/).optional(),
+  resend: z.boolean().optional(),
+});
+
 const monthQuerySchema = z.object({
   month: z.string().regex(/^\d{4}-\d{2}$/).optional(),
 });
@@ -156,6 +161,22 @@ export async function registerDashboardRoutes(app: FastifyInstance): Promise<voi
       documentCount: documents.length,
       accountantEmail: accountant.email,
     };
+  });
+
+  // Send one month's report now, on the accountant's channel (email, or WhatsApp when the
+  // accountant has only a phone). Lets the owner, or us, prove a delivery without waiting
+  // for the monthly delivery day.
+  app.post("/dashboard/:businessId/send-monthly-report", async (request) => {
+    const { businessId } = businessParamsSchema.parse(request.params);
+    const body = sendMonthlyReportSchema.parse(request.body ?? {});
+    const { getDeliveryCandidate, deliverMonthlyReport, lastMonthKey } = await import(
+      "../services/monthly-delivery"
+    );
+    const candidate = await getDeliveryCandidate(businessId);
+    if (!candidate) {
+      throw new Error("לא הוגדר רואה חשבון. עדכנו בהגדרות.");
+    }
+    return deliverMonthlyReport(candidate, body.month ?? lastMonthKey(), { resend: body.resend });
   });
 
   app.get("/dashboard/:businessId/categories", async (request) => {
