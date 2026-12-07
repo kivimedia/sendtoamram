@@ -71,6 +71,15 @@ export function ensureAdInvoiceSchema(): Promise<void> {
   if (!schemaReady) {
     schemaReady = (async () => {
       await pool.query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS external_ref text`);
+      // documents.source was CHECKed to EMAIL/WHATSAPP, so the first ad document answered 500.
+      const check = await pool.query<{ def: string }>(
+        `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
+          WHERE conrelid = 'documents'::regclass AND conname = 'documents_source_check'`,
+      );
+      if (check.rows.length > 0 && !AD_SOURCES.every((s) => check.rows[0].def.includes(`'${s}'`))) {
+        await pool.query(`ALTER TABLE documents DROP CONSTRAINT documents_source_check,
+          ADD CONSTRAINT documents_source_check CHECK (source = ANY (ARRAY['EMAIL', 'WHATSAPP', ${AD_SOURCES.map((s) => `'${s}'`).join(", ")}]))`);
+      }
       await pool.query(
         `CREATE UNIQUE INDEX IF NOT EXISTS documents_business_external_ref
            ON documents (business_id, external_ref) WHERE external_ref IS NOT NULL`,

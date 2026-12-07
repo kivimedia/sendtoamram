@@ -133,7 +133,12 @@ class Browser {
     if (!id) throw new Error("no browser tab");
     this.tab = id;
   }
-  async go(url) { return shimValue(await this.call("navigate", { tabId: this.tab, url })); }
+  // A slow page (Google Ads takes 60 s+) makes the navigate call time out while the tab keeps
+  // loading; the waitFor that follows decides whether the page arrived.
+  async go(url) {
+    try { return shimValue(await this.call("navigate", { tabId: this.tab, url })); }
+    catch (e) { if (/timed out/i.test(e.message)) return "navigate timed out, page still loading"; throw e; }
+  }
   async js(code) {
     return shimValue(await this.call("javascript_tool", { tabId: this.tab, action: "javascript_exec", text: code }));
   }
@@ -207,8 +212,13 @@ async function ingest(cfg, secret, businessId, doc, dry) {
 async function collectGoogle(b, cfg, client, month) {
   const g = client.google;
   const label = statementLabel(month);
-  await b.go(`https://ads.google.com/aw/billing/documents?ocid=${g.ocid}&__c=${g.c}`);
-  const frame = await b.waitFor(`(function(){ var f = document.querySelector('iframe[src*="documentcenter"]'); return f ? f.src : null; })()`, 120);
+  // The first load after the browser bridge starts can stall; a second load usually lands in ~25 s.
+  let frame = null;
+  for (let attempt = 0; attempt < 2 && !frame; attempt++) {
+    if (attempt > 0) await b.openTab();
+    await b.go(`https://ads.google.com/aw/billing/documents?ocid=${g.ocid}&__c=${g.c}`);
+    frame = await b.waitFor(`(function(){ var f = document.querySelector('iframe[src*="documentcenter"]'); return f ? f.src : null; })()`, 180);
+  }
   if (!frame) throw new Error("Google Ads documents frame did not load (signed out, or the page stalled)");
   await b.go(frame);
   const rows = await b.waitFor(`(function(){ var a = Array.from(document.querySelectorAll("a")).filter(function(a){ return a.textContent.trim() === "Download"; });
@@ -244,7 +254,7 @@ async function collectGoogle(b, cfg, client, month) {
   };
 }
 
-function metaReceiptMails(cfg, client, month) {
+export function metaReceiptMails(cfg, client, month) {
   const { start, end } = monthBounds(month);
   const after = new Date(start.getTime() - 2 * 864e5), before = new Date(end.getTime() + 2 * 864e5);
   const ymd = (d) => `${d.getUTCFullYear()}/${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
@@ -271,7 +281,14 @@ async function collectMeta(b, cfg, client, month) {
   const mails = metaReceiptMails(cfg, client, month);
   if (mails.length === 0) return [{ status: "none", note: `no Meta receipt mail for ${month}` }];
   await b.go(`https://business.facebook.com/billing_hub/payment_activity?asset_id=${act}`);
-  await b.waitFor(`location.hostname === "business.facebook.com" && document.readyState === "complete" ? "ok" : null`, 60);
+  // The receipt URL is relative: fetching it from any other origin answers that site's 404 page.
+  let onMeta = await b.waitFor(`location.hostname === "business.facebook.com" && document.readyState === "complete" ? "ok" : null`, 90);
+  if (!onMeta) {
+    await b.openTab();
+    await b.go(`https://business.facebook.com/billing_hub/payment_activity?asset_id=${act}`);
+    onMeta = await b.waitFor(`location.hostname === "business.facebook.com" && document.readyState === "complete" ? "ok" : null`, 90);
+  }
+  if (!onMeta) throw new Error("Meta billing page did not open (signed out, or the page stalled)");
   const results = [];
   for (const r of mails) {
     if (r.unreadable) { results.push({ status: "error", note: `receipt mail ${r.gmailId} has no transaction id` }); continue; }
