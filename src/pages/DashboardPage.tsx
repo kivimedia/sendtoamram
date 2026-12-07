@@ -51,6 +51,7 @@ import {
   getDashboardCategories,
   getDashboardAlerts,
   dismissAlert,
+  documentFileUrl,
 } from "@/lib/api";
 import { getActiveBusinessId } from "@/lib/session";
 import { useToast } from "@/hooks/use-toast";
@@ -63,11 +64,20 @@ const statusConfig: Record<string, { label: string; className: string; icon: typ
   ignored: { label: "התעלם", className: "bg-muted text-muted-foreground", icon: X },
 };
 
+const sourceLabels: Record<string, string> = {
+  email: "מייל",
+  whatsapp: "וואטסאפ",
+  google_ads: "Google Ads (נאסף אוטומטית)",
+  meta_ads: "Meta / פייסבוק (נאסף אוטומטית)",
+};
+
 const sourceIcons: Record<string, string> = {
   gmail: "📧",
   outlook: "📬",
   imap: "✉️",
   whatsapp: "💬",
+  google_ads: "📊",
+  meta_ads: "📣",
 };
 
 function formatAmount(cents: number | null | undefined): string {
@@ -671,12 +681,20 @@ const DashboardPage = () => {
               <p><span className="font-medium">מע״מ:</span> {detailQuery.data.vatCents ? formatAmount(detailQuery.data.vatCents) : "לא זוהה"}</p>
               <p><span className="font-medium">תאריך:</span> {formatDate(detailQuery.data.issuedAt)}</p>
               <p><span className="font-medium">סטטוס:</span> {statusConfig[detailQuery.data.status]?.label ?? detailQuery.data.status}</p>
-              <p><span className="font-medium">מקור:</span> {detailQuery.data.source}</p>
+              <p><span className="font-medium">מקור:</span> {sourceLabels[detailQuery.data.source] ?? detailQuery.data.source}</p>
               <p><span className="font-medium">סוג:</span> {detailQuery.data.type}</p>
               <p><span className="font-medium">קטגוריה:</span> {detailQuery.data.category}</p>
               <p><span className="font-medium">ביטחון OCR:</span> {((detailQuery.data.confidence ?? 0) * 100).toFixed(1)}%</p>
               {detailQuery.data.comments && (
                 <p><span className="font-medium">הערות:</span> {detailQuery.data.comments}</p>
+              )}
+              {detailQuery.data.hasFile && businessId && (
+                <a
+                  href={documentFileUrl(businessId, detailQuery.data.id)}
+                  className="inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 font-medium text-foreground hover:bg-secondary/50"
+                >
+                  <Download className="w-4 h-4" /> הורדת המסמך (PDF)
+                </a>
               )}
               {detailQuery.data.rawText && (
                 <div>

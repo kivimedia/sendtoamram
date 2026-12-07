@@ -1,6 +1,7 @@
 import { pool } from "../db";
 import { generateMonthlyReport } from "./pdf";
 import { env } from "../config";
+import { storedFilesForPeriod } from "./ad-invoices";
 
 export interface DeliveryCandidate {
   businessId: string;
@@ -111,6 +112,11 @@ export async function deliverMonthlyReport(
   );
 
   const totalAmount = docsResult.rows.reduce((s: number, d: any) => s + (d.amountCents || 0), 0);
+  // Ad platform statements and receipts collected for the month go along as the real PDFs.
+  const stored = await storedFilesForPeriod(biz.businessId, monthStart, nextMonth);
+  if (stored.skipped > 0) {
+    console.warn(`[monthly-delivery] ${stored.skipped} stored file(s) left out (size limit) for ${biz.businessName}`);
+  }
   const fileName = `sendtoamram-${monthKey}.pdf`;
   let to: string;
   let messageId: string | undefined;
@@ -133,7 +139,7 @@ export async function deliverMonthlyReport(
           <p><strong>${docsResult.rows.length}</strong> מסמכים בסך כולל של <strong>${formatAmount(totalAmount)}</strong>.</p>
           <p style="color:#555;font-size:12px;">נשלח אוטומטית מ-SendToAmram</p>
         </div>`,
-      attachments: [{ filename: fileName, content: pdfBuffer }],
+      attachments: [{ filename: fileName, content: pdfBuffer }, ...stored.files],
     });
     if (result.error) {
       throw new Error(`Resend: ${result.error.message}`);
@@ -160,6 +166,10 @@ export async function deliverMonthlyReport(
     );
     if (!sent.ok) throw new Error("WhatsApp bridge did not accept the document");
     messageId = sent.messageId;
+    for (const file of stored.files) {
+      const extra = await bridgeSendDocument(biz.businessId, to, file.content, file.filename, file.filename);
+      if (!extra.ok) console.warn(`[monthly-delivery] WhatsApp did not take ${file.filename} for ${biz.businessName}`);
+    }
   }
 
   await pool.query(

@@ -87,10 +87,12 @@ export interface DashboardDocument {
   issuedAt: string;
   category: string;
   status: "sent" | "pending" | "review";
-  source: "email" | "whatsapp";
+  source: "email" | "whatsapp" | "google_ads" | "meta_ads";
   provider: string;
   type?: string;
   confidence?: number;
+  /** The original PDF is stored in the app (ad platform statements and receipts). */
+  hasFile?: boolean;
 }
 
 export interface DashboardDocumentDetail extends DashboardDocument {
@@ -286,6 +288,10 @@ export function getDashboardDocumentDetail(
   documentId: string,
 ): Promise<DashboardDocumentDetail> {
   return apiRequest(`/dashboard/${businessId}/documents/${documentId}`);
+}
+
+export function documentFileUrl(businessId: string, documentId: string): string {
+  return `/api/dashboard/${businessId}/documents/${documentId}/file`;
 }
 
 export async function downloadDashboardExport(

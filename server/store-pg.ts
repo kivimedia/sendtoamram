@@ -1,5 +1,10 @@
 import { randomUUID } from "crypto";
 import { pool } from "./db";
+import { documentIdsWithFiles } from "./services/ad-invoices";
+
+// A document with no inbox came from WhatsApp, unless an ad platform collector posted it.
+const INBOX_PROVIDER_SQL = `COALESCE(ic.provider,
+  CASE WHEN d.source IN ('GOOGLE_ADS', 'META_ADS') THEN d.source ELSE 'WHATSAPP' END)`;
 import type {
   OAuthProvider,
   InboxProvider,
@@ -647,13 +652,14 @@ export class AppStorePg {
       `SELECT d.id, d.vendor_name AS vendor, d.amount_cents AS "amountCents",
               d.currency, d.issued_at AS "issuedAt", d.category,
               d.status, d.source, d.type, d.confidence,
-              COALESCE(ic.provider, 'WHATSAPP') AS "inboxProvider"
+              ${INBOX_PROVIDER_SQL} AS "inboxProvider"
        FROM documents d
        LEFT JOIN inbox_connections ic ON ic.id = d.inbox_connection_id
        WHERE d.business_id = $1 ${statusFilter}
        ORDER BY d.issued_at DESC`,
       params,
     );
+    const withFiles = await documentIdsWithFiles(businessId);
 
     return {
       businessId,
@@ -669,6 +675,7 @@ export class AppStorePg {
         provider: r.inboxProvider.toLowerCase(),
         type: r.type.toLowerCase(),
         confidence: parseFloat(r.confidence),
+        hasFile: withFiles.has(r.id),
       })),
     };
   }
@@ -677,13 +684,14 @@ export class AppStorePg {
     await this.getBusinessOrThrow(businessId);
 
     const row = await this.queryOne(
-      `SELECT d.*, COALESCE(ic.provider, 'WHATSAPP') AS "inboxProvider"
+      `SELECT d.*, ${INBOX_PROVIDER_SQL} AS "inboxProvider"
        FROM documents d
        LEFT JOIN inbox_connections ic ON ic.id = d.inbox_connection_id
        WHERE d.business_id = $1 AND d.id = $2`,
       [businessId, documentId],
     );
     if (!row) throw new Error("Document not found");
+    const withFiles = await documentIdsWithFiles(businessId);
 
     return {
       id: row.id,
@@ -700,6 +708,8 @@ export class AppStorePg {
       category: row.category ?? "כללי",
       confidence: parseFloat(row.confidence),
       rawText: row.raw_text,
+      comments: row.comments ?? null,
+      hasFile: withFiles.has(row.id),
       createdAt: row.created_at?.toISOString?.() ?? row.created_at,
       updatedAt: row.updated_at?.toISOString?.() ?? row.updated_at,
     };
