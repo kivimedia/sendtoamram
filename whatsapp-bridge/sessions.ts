@@ -62,11 +62,15 @@ export function getSessionStatus(businessId: string): {
 export async function startSession(
   businessId: string,
   onInboundMessage?: (businessId: string, fromPhone: string, text?: string, imageBase64?: string, mimeType?: string) => void,
+  opts: { reconnect?: boolean } = {},
 ): Promise<SessionInfo> {
   const session = getSession(businessId);
 
-  // Already connected or connecting
-  if (session.status === "connected" || session.status === "connecting") {
+  // Already connected or connecting. A reconnect after a drop is the one caller
+  // that must get past this: the drop handler marks the session "connecting" so
+  // the app shows the right state, and without the flag the retry would stop here
+  // and the business would sit at "connecting" forever.
+  if (!opts.reconnect && (session.status === "connected" || session.status === "connecting")) {
     return session;
   }
 
@@ -108,8 +112,9 @@ export async function startSession(
         if (shouldReconnect && session.retryCount < 5) {
           session.retryCount++;
           session.status = "connecting";
-          console.log(`[${businessId}] Reconnecting (attempt ${session.retryCount})...`);
-          setTimeout(() => startSession(businessId, onInboundMessage), 3000);
+          session.socket = null;
+          console.log(`[${businessId}] Reconnecting (attempt ${session.retryCount}, reason ${reason ?? "unknown"})...`);
+          setTimeout(() => startSession(businessId, onInboundMessage, { reconnect: true }), 3000);
         } else {
           session.status = "failed";
           session.lastError = `Connection closed: ${reason ?? "unknown"}`;
@@ -176,6 +181,33 @@ export async function startSession(
     console.error(`[${businessId}] Failed to start session:`, error);
     return session;
   }
+}
+
+/**
+ * Sessions live in memory, so a restart of the sender forgets every linked
+ * business until someone presses Connect in the app again, and a monthly report
+ * sent in between skips WhatsApp. On start, reconnect every business whose folder
+ * holds saved credentials (it scanned the code before). A folder without them
+ * never finished linking and is left alone, so no new code is shown to anyone.
+ */
+export async function restoreSavedSessions(
+  onInboundMessage?: (businessId: string, fromPhone: string, text?: string, imageBase64?: string, mimeType?: string) => void,
+): Promise<string[]> {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(SESSIONS_DIR, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const restored: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    if (!fs.existsSync(path.join(SESSIONS_DIR, entry.name, "creds.json"))) continue;
+    restored.push(entry.name);
+    await startSession(entry.name, onInboundMessage);
+    console.log(`[${entry.name}] Restoring saved session`);
+  }
+  return restored;
 }
 
 export async function sendMessage(

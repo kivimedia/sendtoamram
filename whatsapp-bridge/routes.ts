@@ -6,6 +6,7 @@ import {
   sendDocument,
   disconnectSession,
   listActiveSessions,
+  restoreSavedSessions,
 } from "./sessions";
 
 interface BridgeConfig {
@@ -114,4 +115,10 @@ export function registerBridgeRoutes(app: FastifyInstance, config: BridgeConfig)
   app.get("/sessions", async () => {
     return { sessions: listActiveSessions() };
   });
+
+  // Reconnect every business that linked before this start, so a restart of the
+  // sender never quietly drops a linked WhatsApp until someone presses Connect.
+  restoreSavedSessions(onInboundMessage)
+    .then((ids) => console.log(`[bridge] Restored ${ids.length} saved session(s)`))
+    .catch((err) => console.error(`[bridge] Restoring saved sessions failed:`, err));
 }

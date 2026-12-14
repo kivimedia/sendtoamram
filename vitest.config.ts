@@ -11,6 +11,10 @@ export default defineConfig({
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
   },
   resolve: {
-    alias: { "@": path.resolve(__dirname, "./src") },
+    alias: {
+      "@": path.resolve(__dirname, "./src"),
+      // The WhatsApp sender's library lives in its own folder, not the site's packages.
+      "@whiskeysockets/baileys": path.resolve(__dirname, "./src/test/stubs/baileys.ts"),
+    },
   },
 });
