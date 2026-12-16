@@ -19,6 +19,7 @@ import {
   downloadClientExport,
 } from "@/lib/accountant-api";
 import { isAccountantLoggedIn } from "@/lib/accountant-session";
+import { formatAmount, formatAmounts } from "@/lib/money";
 import { useToast } from "@/hooks/use-toast";
 import type { DocumentFilter } from "@/lib/api";
 
@@ -27,11 +28,6 @@ const statusConfig: Record<string, { label: string; className: string }> = {
   pending: { label: "ממתין", className: "bg-warning/10 text-warning" },
   review: { label: "לבדיקה", className: "bg-coral-light text-coral" },
 };
-
-function formatAmount(cents: number): string {
-  if (cents === 0) return "ממתין לחילוץ";
-  return `₪${(cents / 100).toLocaleString("he-IL", { maximumFractionDigits: 0 })}`;
-}
 
 function formatDate(dateIso: string): string {
   return new Intl.DateTimeFormat("he-IL", { day: "numeric", month: "short", year: "numeric" }).format(new Date(dateIso));
@@ -141,7 +137,7 @@ const AccountantClientPage = () => {
               <p className="text-xs text-muted-foreground">סה״כ מסמכים</p>
             </div>
             <div className="bg-card rounded-xl p-4 shadow-card border border-border text-center">
-              <p className="text-2xl font-bold text-foreground">{formatAmount(summary.totals.amountCents)}</p>
+              <p className="text-2xl font-bold text-foreground">{formatAmounts(summary.totals.amounts)}</p>
               <p className="text-xs text-muted-foreground">סכום כולל</p>
             </div>
             <div className="bg-card rounded-xl p-4 shadow-card border border-border text-center">
@@ -196,7 +192,7 @@ const AccountantClientPage = () => {
                     <p className="font-medium text-foreground truncate">{doc.vendor}</p>
                     <p className="text-xs text-muted-foreground">{formatDate(doc.issuedAt)} · {doc.category}</p>
                   </div>
-                  <span className="font-display font-semibold text-foreground">{formatAmount(doc.amountCents)}</span>
+                  <span className="font-display font-semibold text-foreground">{formatAmount(doc.amountCents, doc.currency)}</span>
                   <span className={`px-2 py-1 rounded-md text-xs font-medium ${status.className}`}>
                     {status.label}
                   </span>

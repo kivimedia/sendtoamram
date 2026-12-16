@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import path from "path";
+import { amountDeltaPercent, formatTotals, shekelCents, totalsByCurrency } from "./services/money";
 
 export type InboxProvider = "GMAIL" | "OUTLOOK" | "IMAP" | "YAHOO" | "ICLOUD";
 export type InboxStatus = "CONNECTED" | "SYNCING" | "FAILED" | "DISCONNECTED";
@@ -723,7 +724,8 @@ export class AppStore {
     const docs = this.data.documents.filter((entry) => entry.businessId === businessId);
     const totals = {
       documents: docs.length,
-      amountCents: docs.reduce((sum, entry) => sum + entry.amountCents, 0),
+      amountCents: shekelCents(totalsByCurrency(docs)),
+      amounts: totalsByCurrency(docs),
       sent: docs.filter((entry) => entry.status === "SENT").length,
       pending: docs.filter((entry) => entry.status === "PENDING").length,
       review: docs.filter((entry) => entry.status === "REVIEW").length,
@@ -741,11 +743,7 @@ export class AppStore {
       return issuedAt >= previousMonthStart && issuedAt < monthStart;
     });
 
-    const currentAmount = currentDocs.reduce((sum, entry) => sum + entry.amountCents, 0);
-    const previousAmount = previousDocs.reduce((sum, entry) => sum + entry.amountCents, 0);
-    const deltaPercent = previousAmount === 0
-      ? 100
-      : Number((((currentAmount - previousAmount) / previousAmount) * 100).toFixed(1));
+    const currentAmounts = totalsByCurrency(currentDocs);
 
     return {
       business: {
@@ -760,9 +758,10 @@ export class AppStore {
       totals,
       month: {
         documents: currentDocs.length,
-        amountCents: currentAmount,
+        amountCents: shekelCents(currentAmounts),
+        amounts: currentAmounts,
         documentsDelta: currentDocs.length - previousDocs.length,
-        amountDeltaPercent: deltaPercent,
+        amountDeltaPercent: amountDeltaPercent(currentAmounts, totalsByCurrency(previousDocs)),
       },
     };
   }
@@ -999,6 +998,7 @@ export class AppStore {
           .map((d) => ({
             vendor: d.vendorName,
             amountCents: d.amountCents,
+            currency: d.currency,
             category: d.category,
             status: d.status,
             issuedAt: d.issuedAt,
@@ -1015,7 +1015,7 @@ export class AppStore {
     } catch {
       replyText = payload.text.toLowerCase().includes("קיבל")
         ? `נשלחו ${summary.totals.sent} מסמכים ל-${summary.business.accountantName}.`
-        : `החודש נקלטו ${summary.month.documents} מסמכים בסך ${(summary.month.amountCents / 100).toLocaleString("he-IL")} ש"ח.`;
+        : `החודש נקלטו ${summary.month.documents} מסמכים בסך ${formatTotals(summary.month.amounts.map((a) => ({ amountCents: a.cents, currency: a.currency })))}.`;
     }
 
     const reply = {

@@ -66,6 +66,7 @@ export interface DashboardSummaryResponse {
   totals: {
     documents: number;
     amountCents: number;
+    amounts?: { currency: string; cents: number }[];
     sent: number;
     pending: number;
     review: number;
@@ -74,8 +75,9 @@ export interface DashboardSummaryResponse {
   month: {
     documents: number;
     amountCents: number;
+    amounts?: { currency: string; cents: number }[];
     documentsDelta: number;
-    amountDeltaPercent: number;
+    amountDeltaPercent: number | null;
   };
 }
 

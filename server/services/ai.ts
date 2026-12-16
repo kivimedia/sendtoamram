@@ -1,3 +1,4 @@
+import { formatTotals, type CurrencyAmount } from "./money";
 import Anthropic from "@anthropic-ai/sdk";
 import { env } from "../config";
 import { pool } from "../db";
@@ -271,13 +272,13 @@ export async function chatResponse(
 - שם העסק: ${context.businessName}
 - רואה חשבון: ${context.accountantName}
 - סיכום: סה"כ ${context.summary?.totals?.documents ?? 0} מסמכים, ${context.summary?.totals?.sent ?? 0} נשלחו, ${context.summary?.totals?.pending ?? 0} ממתינים
-- סכום כולל: ₪${((context.summary?.totals?.amountCents ?? 0) / 100).toLocaleString("he-IL")}
+- סכום כולל: ${formatTotals((context.summary?.totals?.amounts ?? []).map((a: CurrencyAmount) => ({ amountCents: a.cents, currency: a.currency })))}
 - מסמכים אחרונים: ${JSON.stringify(context.recentDocs?.slice(0, 10) ?? [])}
 
 כללים:
 - ענה רק על סמך הנתונים שבהקשר. אל תמציא.
 - אם אינך יודע, אמור "אין לי מספיק מידע לענות על זה."
-- אם שואלים על סכומים, ענה בשקלים (₪).`;
+- אם שואלים על סכומים, ענה במטבע של המסמך, ולעולם אל תחבר סכומים במטבעות שונים.`;
 
   const messages: Anthropic.MessageParam[] = [
     ...recentMessages.slice(-8).map((m) => ({

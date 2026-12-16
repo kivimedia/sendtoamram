@@ -53,6 +53,7 @@ import {
   dismissAlert,
   documentFileUrl,
 } from "@/lib/api";
+import { currencySymbol, formatAmount, formatAmounts } from "@/lib/money";
 import { getActiveBusinessId } from "@/lib/session";
 import { useToast } from "@/hooks/use-toast";
 import DeepScanProgress, { DeepScanExpandedProgress } from "@/components/DeepScanProgress";
@@ -79,11 +80,6 @@ const sourceIcons: Record<string, string> = {
   google_ads: "📊",
   meta_ads: "📣",
 };
-
-function formatAmount(cents: number | null | undefined): string {
-  if (cents === null || cents === undefined || cents === 0) return "ממתין לחילוץ";
-  return `₪${(cents / 100).toLocaleString("he-IL", { maximumFractionDigits: 0 })}`;
-}
 
 function formatDate(dateIso: string): string {
   return new Intl.DateTimeFormat("he-IL", { day: "numeric", month: "short", year: "numeric" }).format(new Date(dateIso));
@@ -325,8 +321,11 @@ const DashboardPage = () => {
         },
         {
           label: "סכום החודש",
-          value: formatAmount(summary.month.amountCents),
-          change: `${summary.month.amountDeltaPercent >= 0 ? "+" : ""}${summary.month.amountDeltaPercent}%`,
+          value: formatAmounts(summary.month.amounts),
+          // No percentage when the two months mix currencies.
+          change: summary.month.amountDeltaPercent === null
+            ? ""
+            : `${summary.month.amountDeltaPercent >= 0 ? "+" : ""}${summary.month.amountDeltaPercent}%`,
           icon: TrendingUp,
           trend: "up",
         },
@@ -444,7 +443,7 @@ const DashboardPage = () => {
                     <div className="w-10 h-10 rounded-lg bg-coral-light flex items-center justify-center">
                       <stat.icon className="w-5 h-5 text-coral" />
                     </div>
-                    {stat.trend === "up" ? (
+                    {!stat.change ? null : stat.trend === "up" ? (
                       <span className="flex items-center text-xs text-success font-medium">
                         <ArrowUpLeft className="w-3 h-3" /> {stat.change}
                       </span>
@@ -543,7 +542,7 @@ const DashboardPage = () => {
                             <p className="font-medium text-foreground truncate">{doc.vendor}</p>
                             <p className="text-xs text-muted-foreground">{formatDate(doc.issuedAt)} · {doc.category}</p>
                           </div>
-                          <span className="font-display font-semibold text-foreground">{formatAmount(doc.amountCents)}</span>
+                          <span className="font-display font-semibold text-foreground">{formatAmount(doc.amountCents, doc.currency)}</span>
                           <span className={`px-2 py-1 rounded-md text-xs font-medium ${status.className}`}>
                             {status.label}
                           </span>
@@ -677,8 +676,8 @@ const DashboardPage = () => {
           {detailQuery.data && !isEditing && (
             <div className="space-y-2 text-sm">
               <p><span className="font-medium">ספק:</span> {detailQuery.data.vendor}</p>
-              <p><span className="font-medium">סכום:</span> {formatAmount(detailQuery.data.amountCents)}</p>
-              <p><span className="font-medium">מע״מ:</span> {detailQuery.data.vatCents ? formatAmount(detailQuery.data.vatCents) : "לא זוהה"}</p>
+              <p><span className="font-medium">סכום:</span> {formatAmount(detailQuery.data.amountCents, detailQuery.data.currency)}</p>
+              <p><span className="font-medium">מע״מ:</span> {detailQuery.data.vatCents ? formatAmount(detailQuery.data.vatCents, detailQuery.data.currency) : "לא זוהה"}</p>
               <p><span className="font-medium">תאריך:</span> {formatDate(detailQuery.data.issuedAt)}</p>
               <p><span className="font-medium">סטטוס:</span> {statusConfig[detailQuery.data.status]?.label ?? detailQuery.data.status}</p>
               <p><span className="font-medium">מקור:</span> {sourceLabels[detailQuery.data.source] ?? detailQuery.data.source}</p>
@@ -714,7 +713,7 @@ const DashboardPage = () => {
                 />
               </div>
               <div>
-                <label className="text-sm font-medium">סכום (₪)</label>
+                <label className="text-sm font-medium">סכום ({currencySymbol(detailQuery.data?.currency).trim()})</label>
                 <Input
                   type="number"
                   step="0.01"

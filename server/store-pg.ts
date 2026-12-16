@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { pool } from "./db";
 import { documentIdsWithFiles } from "./services/ad-invoices";
+import { amountDeltaPercent, formatTotals, shekelCents, totalsByCurrency } from "./services/money";
 
 // A document with no inbox came from WhatsApp, unless an ad platform collector posted it.
 const INBOX_PROVIDER_SQL = `COALESCE(ic.provider,
@@ -542,7 +543,6 @@ export class AppStorePg {
     const totalsRow = await this.queryOne(
       `SELECT
          COUNT(*)::int AS documents,
-         COALESCE(SUM(amount_cents), 0)::int AS "amountCents",
          COUNT(*) FILTER (WHERE status = 'SENT')::int AS sent,
          COUNT(*) FILTER (WHERE status = 'PENDING')::int AS pending,
          COUNT(*) FILTER (WHERE status = 'REVIEW')::int AS review
@@ -561,22 +561,29 @@ export class AppStorePg {
     const prevMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
 
     const currentRow = await this.queryOne(
-      `SELECT COUNT(*)::int AS documents, COALESCE(SUM(amount_cents), 0)::int AS "amountCents"
+      `SELECT COUNT(*)::int AS documents
        FROM documents WHERE business_id = $1 AND issued_at >= $2`,
       [businessId, monthStart.toISOString()],
     );
 
     const prevRow = await this.queryOne(
-      `SELECT COUNT(*)::int AS documents, COALESCE(SUM(amount_cents), 0)::int AS "amountCents"
+      `SELECT COUNT(*)::int AS documents
        FROM documents WHERE business_id = $1 AND issued_at >= $2 AND issued_at < $3`,
       [businessId, prevMonthStart.toISOString(), monthStart.toISOString()],
     );
 
-    const currentAmount = currentRow?.amountCents ?? 0;
-    const previousAmount = prevRow?.amountCents ?? 0;
-    const deltaPercent = previousAmount === 0
-      ? 100
-      : Number((((currentAmount - previousAmount) / previousAmount) * 100).toFixed(1));
+    const byCurrency = (await this.query(
+      `SELECT COALESCE(NULLIF(UPPER(TRIM(currency)), ''), 'ILS') AS currency,
+              COALESCE(SUM(amount_cents), 0)::float8 AS total,
+              COALESCE(SUM(amount_cents) FILTER (WHERE issued_at >= $3), 0)::float8 AS current,
+              COALESCE(SUM(amount_cents) FILTER (WHERE issued_at >= $2 AND issued_at < $3), 0)::float8 AS previous
+       FROM documents WHERE business_id = $1 GROUP BY 1`,
+      [businessId, prevMonthStart.toISOString(), monthStart.toISOString()],
+    )) as Array<{ currency: string; total: number; current: number; previous: number }>;
+    const amountsOf = (key: "total" | "current" | "previous") =>
+      totalsByCurrency(byCurrency.map((r) => ({ currency: r.currency, amountCents: r[key] })));
+    const totalAmounts = amountsOf("total");
+    const currentAmounts = amountsOf("current");
 
     return {
       business: {
@@ -590,7 +597,9 @@ export class AppStorePg {
       },
       totals: {
         documents: totalsRow?.documents ?? 0,
-        amountCents: totalsRow?.amountCents ?? 0,
+        // Shekels only; other currencies are in amounts.
+        amountCents: shekelCents(totalAmounts),
+        amounts: totalAmounts,
         sent: totalsRow?.sent ?? 0,
         pending: totalsRow?.pending ?? 0,
         review: totalsRow?.review ?? 0,
@@ -598,9 +607,10 @@ export class AppStorePg {
       },
       month: {
         documents: currentRow?.documents ?? 0,
-        amountCents: currentAmount,
+        amountCents: shekelCents(currentAmounts),
+        amounts: currentAmounts,
         documentsDelta: (currentRow?.documents ?? 0) - (prevRow?.documents ?? 0),
-        amountDeltaPercent: deltaPercent,
+        amountDeltaPercent: amountDeltaPercent(currentAmounts, amountsOf("previous")),
       },
     };
   }
@@ -777,7 +787,7 @@ export class AppStorePg {
           [payload.businessId],
         );
         const recentDocs = await this.query(
-          `SELECT vendor_name AS vendor, amount_cents AS "amountCents", category, status, issued_at AS "issuedAt"
+          `SELECT vendor_name AS vendor, amount_cents AS "amountCents", currency, category, status, issued_at AS "issuedAt"
            FROM documents WHERE business_id = $1 ORDER BY issued_at DESC LIMIT 20`,
           [payload.businessId],
         );
@@ -801,7 +811,7 @@ export class AppStorePg {
     } catch {
       replyText = payload.text.toLowerCase().includes("קיבל")
         ? `נשלחו ${summary.totals.sent} מסמכים ל-${summary.business.accountantName}.`
-        : `החודש נקלטו ${summary.month.documents} מסמכים בסך ${(summary.month.amountCents / 100).toLocaleString("he-IL")} ש"ח.`;
+        : `החודש נקלטו ${summary.month.documents} מסמכים בסך ${formatTotals(summary.month.amounts.map((a) => ({ amountCents: a.cents, currency: a.currency })))}.`;
     }
 
     const replyId = randomUUID();

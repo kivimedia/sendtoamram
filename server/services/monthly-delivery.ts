@@ -2,7 +2,7 @@ import { pool } from "../db";
 import { generateMonthlyReport } from "./pdf";
 import { env } from "../config";
 import { storedFilesForPeriod } from "./ad-invoices";
-import { formatTotals } from "./money";
+import { formatTotals, shekelCents, totalsByCurrency } from "./money";
 
 export interface DeliveryCandidate {
   businessId: string;
@@ -117,7 +117,7 @@ export async function deliverMonthlyReport(
     docsResult.rows,
   );
 
-  const totalAmount = docsResult.rows.reduce((s: number, d: any) => s + (d.amountCents || 0), 0);
+  const totalAmount = shekelCents(totalsByCurrency(docsResult.rows)); // the saved column is shekels
   const totals = formatTotals(docsResult.rows);
   // Ad platform statements and receipts collected for the month go along as the real PDFs.
   const stored = await storedFilesForPeriod(biz.businessId, monthStart, nextMonth);

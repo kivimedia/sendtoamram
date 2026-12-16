@@ -1,3 +1,4 @@
+import { formatTotals } from "./money";
 import { Resend } from "resend";
 import { env } from "../config";
 
@@ -74,7 +75,7 @@ export async function sendDocumentsToAccountant(payload: {
 }): Promise<{ id: string }> {
   const { accountantEmail, accountantName, businessName, documents, senderName } = payload;
 
-  const totalAmount = documents.reduce((sum, doc) => sum + doc.amountCents, 0);
+  const totals = formatTotals(documents);
   const subject = `${businessName} – ${documents.length} מסמכים חדשים | SendToAmram`;
 
   const html = `
@@ -90,7 +91,7 @@ export async function sendDocumentsToAccountant(payload: {
       <p style="font-size:16px;color:#333;">שלום ${accountantName},</p>
       <p style="font-size:15px;color:#555;">
         ${senderName ? `${senderName} מ` : ""}${businessName} שלח/ה לך <strong>${documents.length}</strong> מסמכים
-        בסך כולל של <strong>${formatAmount(totalAmount, "ILS")}</strong>.
+        בסך כולל של <strong>${totals}</strong>.
       </p>
 
       <div style="margin:24px 0;">
