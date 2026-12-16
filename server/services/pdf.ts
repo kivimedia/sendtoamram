@@ -2,6 +2,7 @@ import PDFDocument from "pdfkit";
 import path from "path";
 import { fileURLToPath } from "url";
 import { existsSync } from "fs";
+import { currencyOf, totalsByCurrency } from "./money";
 
 interface DocumentRow {
   vendor?: string;
@@ -37,29 +38,26 @@ const STATUS_LABELS: Record<string, string> = {
   REVIEW: "לבדיקה",
 };
 
-function getFontPath(): string | null {
-  // Try multiple paths for different environments (dev vs bundled)
+const FONT_FILE = "Alef-Regular.ttf"; // has Hebrew, English, digits and currency signs
+
+function getFontPath(): string {
+  // No __dirname here: the live site is one bundled ESM file, where it does not exist.
+  const here = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
+    // Bundled: assets/ sits next to the bundle (scripts/build-api.mjs)
+    path.join(here, "assets", FONT_FILE),
     // Dev: server/services/pdf.ts → server/assets/
-    path.join(__dirname, "..", "assets", "NotoSansHebrew-Regular.ttf"),
-    // Bundled ESM: alongside the bundle
-    path.join(path.dirname(fileURLToPath(import.meta.url)), "assets", "NotoSansHebrew-Regular.ttf"),
-    // Process cwd fallback
-    path.join(process.cwd(), "server", "assets", "NotoSansHebrew-Regular.ttf"),
-    path.join(process.cwd(), "assets", "NotoSansHebrew-Regular.ttf"),
+    path.join(here, "..", "assets", FONT_FILE),
+    path.join(process.cwd(), "server", "assets", FONT_FILE),
   ];
-  for (const candidate of candidates) {
-    try {
-      if (existsSync(candidate)) return candidate;
-    } catch { /* ignore */ }
-  }
-  return null;
+  const found = candidates.find((candidate) => existsSync(candidate));
+  if (!found) throw new Error(`Report font ${FONT_FILE} is missing`);
+  return found;
 }
 
-// Reverse Hebrew text for PDF rendering (PDFKit doesn't handle RTL natively)
-function reverseHebrew(text: string): string {
-  // Simple approach: reverse the entire string for display in RTL context
-  return text.split("").reverse().join("");
+/** PDFKit lays each Hebrew word out correctly but places words left to right; flip runs of Hebrew words. */
+export function hebrewWordOrder(text: string): string {
+  return text.replace(/[\u0590-\u05FF"']+(?: [\u0590-\u05FF"']+)+/g, (run) => run.split(" ").reverse().join(" "));
 }
 
 export async function generateMonthlyReport(
@@ -71,7 +69,11 @@ export async function generateMonthlyReport(
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     try {
+      const fontName = "Report";
+      const fontPath = getFontPath();
       const doc = new PDFDocument({
+        // Without this PDFKit opens its own Helvetica file, which the live site does not carry.
+        font: fontPath,
         size: "A4",
         margin: 40,
         layout: "portrait",
@@ -86,17 +88,7 @@ export async function generateMonthlyReport(
       doc.on("end", () => resolve(Buffer.concat(chunks)));
       doc.on("error", reject);
 
-      // Try to register Hebrew font, fall back to Helvetica
-      let fontName = "Helvetica";
-      const fontPath = getFontPath();
-      if (fontPath) {
-        try {
-          doc.registerFont("Hebrew", fontPath);
-          fontName = "Hebrew";
-        } catch {
-          // Font not available, use default
-        }
-      }
+      doc.registerFont(fontName, fontPath);
 
       const pageWidth = doc.page.width - 80; // margins
 
@@ -105,14 +97,16 @@ export async function generateMonthlyReport(
       doc.fontSize(24).font(fontName).fillColor("#ffffff");
       doc.text("SendToAmram", 40, 30, { align: "center" });
       doc.fontSize(12).fillColor("#ffffff");
-      doc.text(`${monthKey} | ${businessName}`, 40, 62, { align: "center" });
+      doc.text(hebrewWordOrder(`${monthKey} | ${businessName}`), 40, 62, { align: "center" });
 
       // Reset position
       doc.fillColor("#333333");
       doc.y = 120;
 
       // Summary section
-      const totalAmount = documents.reduce((sum, d) => sum + d.amountCents, 0);
+      const totals = totalsByCurrency(documents)
+        .map(({ currency, cents }) => `${currency} ${formatAmount(cents)}`)
+        .join(" + ");
       const pendingCount = documents.filter((d) => (d.status ?? "").toLowerCase() === "pending").length;
       const sentCount = documents.filter((d) => (d.status ?? "").toLowerCase() === "sent").length;
 
@@ -121,11 +115,11 @@ export async function generateMonthlyReport(
       doc.moveDown(0.5);
 
       doc.fontSize(10).fillColor("#555555");
-      doc.text(`Business: ${businessName}`, 40);
-      doc.text(`Accountant: ${accountantName}`);
+      doc.text(hebrewWordOrder(`Business: ${businessName}`), 40);
+      doc.text(hebrewWordOrder(`Accountant: ${accountantName}`));
       doc.text(`Month: ${monthKey}`);
       doc.text(`Total Documents: ${documents.length}`);
-      doc.text(`Total Amount: ILS ${formatAmount(totalAmount)}`);
+      doc.text(`Total Amount: ${totals}`);
       doc.text(`Sent: ${sentCount} | Pending: ${pendingCount}`);
       doc.moveDown(1);
 
@@ -136,7 +130,7 @@ export async function generateMonthlyReport(
       for (let i = 1; i < colWidths.length; i++) {
         colStarts.push(colStarts[i - 1] + colWidths[i - 1]);
       }
-      const headers = ["#", "Vendor", "Amount (ILS)", "Date", "Category", "Status"];
+      const headers = ["#", "Vendor", "Amount", "Date", "Category", "Status"];
 
       // Header row background
       doc.rect(40, tableTop - 4, pageWidth, 20).fill("#f0f0f0");
@@ -171,17 +165,17 @@ export async function generateMonthlyReport(
 
         doc.fillColor("#333333").fontSize(8).font(fontName);
         doc.text(String(index + 1), colStarts[0] + 4, rowY, { width: colWidths[0] - 8 });
-        doc.text(vendor.substring(0, 30), colStarts[1] + 4, rowY, { width: colWidths[1] - 8 });
-        doc.text(formatAmount(row.amountCents), colStarts[2] + 4, rowY, { width: colWidths[2] - 8 });
+        doc.text(hebrewWordOrder(vendor.substring(0, 30)), colStarts[1] + 4, rowY, { width: colWidths[1] - 8 });
+        doc.text(`${currencyOf(row)} ${formatAmount(row.amountCents)}`, colStarts[2] + 4, rowY, { width: colWidths[2] - 8 });
         doc.text(formatDate(row.issuedAt), colStarts[3] + 4, rowY, { width: colWidths[3] - 8 });
-        doc.text(category.substring(0, 15), colStarts[4] + 4, rowY, { width: colWidths[4] - 8 });
+        doc.text(hebrewWordOrder(category.substring(0, 15)), colStarts[4] + 4, rowY, { width: colWidths[4] - 8 });
         doc.text(status, colStarts[5] + 4, rowY, { width: colWidths[5] - 8 });
 
         doc.y = rowY + 18;
       });
 
       // Footer
-      doc.y = doc.page.height - 50;
+      doc.y = doc.page.height - 60; // above the margin, or it spills onto an empty page
       doc.fontSize(8).fillColor("#999999").font(fontName);
       doc.text(
         `Generated by SendToAmram on ${new Date().toISOString().slice(0, 10)}`,

@@ -2,6 +2,7 @@ import { pool } from "../db";
 import { generateMonthlyReport } from "./pdf";
 import { env } from "../config";
 import { storedFilesForPeriod } from "./ad-invoices";
+import { formatTotals } from "./money";
 
 export interface DeliveryCandidate {
   businessId: string;
@@ -46,12 +47,8 @@ export function lastMonthKey(now = new Date()): string {
   return `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}`;
 }
 
-function formatAmount(totalCents: number): string {
-  return `₪${(totalCents / 100).toLocaleString("he-IL", { maximumFractionDigits: 0 })}`;
-}
-
-export function whatsappCaption(businessName: string, monthKey: string, count: number, totalCents: number): string {
-  return `דוח חודשי של ${businessName} לחודש ${monthKey}: ${count} מסמכים, סך הכל ${formatAmount(totalCents)}. נשלח אוטומטית מ-SendToAmram.`;
+export function whatsappCaption(businessName: string, monthKey: string, count: number, totals: string): string {
+  return `דוח חודשי של ${businessName} לחודש ${monthKey}: ${count} מסמכים, סך הכל ${totals}. נשלח אוטומטית מ-SendToAmram.`;
 }
 
 export interface DeliveryResult {
@@ -112,6 +109,7 @@ export async function deliverMonthlyReport(
   );
 
   const totalAmount = docsResult.rows.reduce((s: number, d: any) => s + (d.amountCents || 0), 0);
+  const totals = formatTotals(docsResult.rows);
   // Ad platform statements and receipts collected for the month go along as the real PDFs.
   const stored = await storedFilesForPeriod(biz.businessId, monthStart, nextMonth);
   if (stored.skipped > 0) {
@@ -136,7 +134,7 @@ export async function deliverMonthlyReport(
         <div dir="rtl" style="font-family:Arial,sans-serif;text-align:right;">
           <p>שלום ${biz.accountantName},</p>
           <p>מצורף דוח חודשי של ${biz.businessName} לחודש ${monthKey}.</p>
-          <p><strong>${docsResult.rows.length}</strong> מסמכים בסך כולל של <strong>${formatAmount(totalAmount)}</strong>.</p>
+          <p><strong>${docsResult.rows.length}</strong> מסמכים בסך כולל של <strong>${totals}</strong>.</p>
           <p style="color:#555;font-size:12px;">נשלח אוטומטית מ-SendToAmram</p>
         </div>`,
       attachments: [{ filename: fileName, content: pdfBuffer }, ...stored.files],
@@ -162,7 +160,7 @@ export async function deliverMonthlyReport(
       to,
       pdfBuffer,
       fileName,
-      whatsappCaption(biz.businessName, monthKey, docsResult.rows.length, totalAmount),
+      whatsappCaption(biz.businessName, monthKey, docsResult.rows.length, totals),
     );
     if (!sent.ok) throw new Error("WhatsApp bridge did not accept the document");
     messageId = sent.messageId;

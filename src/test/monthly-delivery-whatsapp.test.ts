@@ -107,6 +107,20 @@ describe("delivering the monthly report", () => {
     expect(queries.some((q) => q.sql.includes("INSERT INTO monthly_summaries"))).toBe(true);
   });
 
+  it("never adds dollars to shekels: each currency gets its own total", async () => {
+    docs = [
+      { vendor: "Meta Ads", amountCents: 65000, currency: "USD", issuedAt: "2026-11-23", type: "RECEIPT" },
+      { vendor: "Meta Ads", amountCents: 17622, currency: "USD", issuedAt: "2026-11-30", type: "RECEIPT" },
+      { vendor: "Google Ads", amountCents: 1033449, currency: "ILS", issuedAt: "2026-11-30", type: "INVOICE" },
+    ];
+    const { deliverMonthlyReport } = await import("../../server/services/monthly-delivery");
+    await deliverMonthlyReport({ ...BIZ, accountantEmail: null, accountantPhone: "050-123-4567" }, "2026-11");
+    const caption = bridge.sent[0].caption!;
+    expect(caption).not.toContain("11,161");
+    expect(caption).toContain("₪10,334");
+    expect(caption).toContain("$826");
+  });
+
   it("does not send or record anything when the business WhatsApp is not linked", async () => {
     bridge.status = "qr";
     const { deliverMonthlyReport } = await import("../../server/services/monthly-delivery");
