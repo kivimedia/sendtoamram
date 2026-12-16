@@ -233,7 +233,7 @@ export async function sendMessage(
   const jid = to.includes("@") ? to : `${to.replace(/^\+/, "")}@s.whatsapp.net`;
 
   const result = await session.socket.sendMessage(jid, { text });
-  return { ok: true, messageId: result?.key?.id };
+  return { ok: true, messageId: result?.key?.id ?? undefined };
 }
 
 /**
@@ -265,7 +265,7 @@ export async function sendDocument(
     mimetype,
     ...(caption ? { caption } : {}),
   });
-  return { ok: true, messageId: result?.key?.id };
+  return { ok: true, messageId: result?.key?.id ?? undefined };
 }
 
 export async function disconnectSession(businessId: string): Promise<void> {

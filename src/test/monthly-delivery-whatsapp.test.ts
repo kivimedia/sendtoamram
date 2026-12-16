@@ -26,15 +26,22 @@ vi.mock("../../server/services/pdf", () => ({
 
 const bridge = {
   status: "connected" as string,
+  failOn: "" as string,
   sent: [] as Array<{ businessId: string; to: string; file: Buffer; fileName: string; caption?: string }>,
 };
 
 vi.mock("../../server/services/whatsapp-bridge-client", () => ({
   bridgeGetStatus: vi.fn(async (businessId: string) => ({ businessId, status: bridge.status })),
   bridgeSendDocument: vi.fn(async (businessId: string, to: string, file: Buffer, fileName: string, caption?: string) => {
+    if (fileName === bridge.failOn) throw new Error("Bridge API failed (500): bad-request");
     bridge.sent.push({ businessId, to, file, fileName, caption });
     return { ok: true, messageId: "WA-MSG-1" };
   }),
+}));
+
+let storedFiles: Array<{ filename: string; content: Buffer }> = [];
+vi.mock("../../server/services/ad-invoices", () => ({
+  storedFilesForPeriod: vi.fn(async () => ({ files: storedFiles, skipped: 0 })),
 }));
 
 const resendSend = vi.fn(async () => ({ data: { id: "email-1" }, error: null }));
@@ -59,6 +66,8 @@ beforeEach(() => {
   ];
   bridge.status = "connected";
   bridge.sent.length = 0;
+  bridge.failOn = "";
+  storedFiles = [];
   resendSend.mockClear();
   process.env.RESEND_API_KEY = "re_test_not_real";
 });
@@ -119,6 +128,35 @@ describe("delivering the monthly report", () => {
     expect(caption).not.toContain("11,161");
     expect(caption).toContain("₪10,334");
     expect(caption).toContain("$826");
+  });
+
+  it("sends the SUMIT expenses bot only the receipts: it books every file as an expense, so a summary would count twice", async () => {
+    storedFiles = [
+      { filename: "meta.pdf", content: Buffer.from("%PDF meta") },
+      { filename: "google.pdf", content: Buffer.from("%PDF google") },
+    ];
+    const { deliverMonthlyReport } = await import("../../server/services/monthly-delivery");
+    const bot = { ...BIZ, accountantEmail: null, accountantPhone: "+972553055098" };
+    const result = await deliverMonthlyReport(bot, "2026-10");
+    expect(result).toMatchObject({ delivered: true, to: "972553055098", filesSent: 2 });
+    expect(bridge.sent.map((s) => s.fileName)).toEqual(["meta.pdf", "google.pdf"]);
+  });
+
+  it("sends the expenses bot nothing, and records nothing, when no receipt file is stored", async () => {
+    const { deliverMonthlyReport } = await import("../../server/services/monthly-delivery");
+    const bot = { ...BIZ, accountantEmail: null, accountantPhone: "+972553055098" };
+    expect((await deliverMonthlyReport(bot, "2026-10")).delivered).toBe(false);
+    expect(bridge.sent).toHaveLength(0);
+    expect(queries.some((q) => q.sql.includes("INSERT INTO monthly_summaries"))).toBe(false);
+  });
+
+  it("records the delivery and names the file when a later file fails, so a retry does not send everything twice", async () => {
+    storedFiles = [{ filename: "meta.pdf", content: Buffer.from("%PDF meta") }];
+    bridge.failOn = "meta.pdf";
+    const { deliverMonthlyReport } = await import("../../server/services/monthly-delivery");
+    const result = await deliverMonthlyReport({ ...BIZ, accountantEmail: null, accountantPhone: "050-123-4567" }, "2026-10");
+    expect(result).toMatchObject({ delivered: true, filesSent: 1, failedFiles: ["meta.pdf"] });
+    expect(queries.some((q) => q.sql.includes("INSERT INTO monthly_summaries"))).toBe(true);
   });
 
   it("does not send or record anything when the business WhatsApp is not linked", async () => {

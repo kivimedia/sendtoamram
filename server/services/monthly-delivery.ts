@@ -51,12 +51,21 @@ export function whatsappCaption(businessName: string, monthKey: string, count: n
   return `דוח חודשי של ${businessName} לחודש ${monthKey}: ${count} מסמכים, סך הכל ${totals}. נשלח אוטומטית מ-SendToAmram.`;
 }
 
+/**
+ * Bots that book every file they receive as an expense. They get the receipts only: the
+ * summary PDF would be booked as one more expense, on top of the receipts it adds up.
+ * 055-305-5098 = SUMIT's expenses bot (help.sumit.co.il, article 5762285).
+ */
+const EXPENSE_BOTS = new Set(["972553055098"]);
+
 export interface DeliveryResult {
   delivered: boolean;
   channel?: DeliveryChannel;
   to?: string;
   documentCount?: number;
   messageId?: string;
+  filesSent?: number;
+  failedFiles?: string[];
   reason?: string;
 }
 
@@ -118,6 +127,8 @@ export async function deliverMonthlyReport(
   const fileName = `sendtoamram-${monthKey}.pdf`;
   let to: string;
   let messageId: string | undefined;
+  let filesSent = 0;
+  const failedFiles: string[] = [];
 
   if (channel === "email") {
     if (!env.RESEND_API_KEY) {
@@ -155,18 +166,29 @@ export async function deliverMonthlyReport(
         reason: `the business WhatsApp is not linked (bridge status: ${session.status})`,
       };
     }
-    const sent = await bridgeSendDocument(
-      biz.businessId,
-      to,
-      pdfBuffer,
-      fileName,
-      whatsappCaption(biz.businessName, monthKey, docsResult.rows.length, totals),
-    );
-    if (!sent.ok) throw new Error("WhatsApp bridge did not accept the document");
-    messageId = sent.messageId;
-    for (const file of stored.files) {
-      const extra = await bridgeSendDocument(biz.businessId, to, file.content, file.filename, file.filename);
-      if (!extra.ok) console.warn(`[monthly-delivery] WhatsApp did not take ${file.filename} for ${biz.businessName}`);
+    const report = {
+      filename: fileName,
+      content: pdfBuffer,
+      caption: whatsappCaption(biz.businessName, monthKey, docsResult.rows.length, totals) as string | undefined,
+    };
+    const receipts = stored.files.map((f) => ({ ...f, caption: undefined as string | undefined }));
+    const files = EXPENSE_BOTS.has(to) ? receipts : [report, ...receipts];
+    if (files.length === 0) {
+      return { delivered: false, channel, to, reason: `no receipt files stored for ${monthKey}` };
+    }
+    for (const file of files) {
+      try {
+        const sent = await bridgeSendDocument(biz.businessId, to, file.content, file.filename, file.caption);
+        if (!sent.ok) throw new Error("WhatsApp bridge did not accept the document");
+        messageId ??= sent.messageId;
+        filesSent++;
+      } catch (error) {
+        // Nothing went out yet: fail the delivery, it can be tried again. After the first file,
+        // keep going and record it, or a retry would send the same receipts twice.
+        if (filesSent === 0) throw error;
+        failedFiles.push(file.filename);
+        console.error(`[monthly-delivery] WhatsApp did not take ${file.filename} for ${biz.businessName}:`, error);
+      }
     }
   }
 
@@ -181,7 +203,7 @@ export async function deliverMonthlyReport(
     [biz.businessId],
   );
 
-  return { delivered: true, channel, to, documentCount: docsResult.rows.length, messageId };
+  return { delivered: true, channel, to, documentCount: docsResult.rows.length, messageId, ...(filesSent ? { filesSent, failedFiles } : {}) };
 }
 
 const CANDIDATE_SELECT = `
