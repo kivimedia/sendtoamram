@@ -8,10 +8,13 @@ function getBridgeUrl(): string {
   return env.WHATSAPP_BRIDGE_URL.trim().replace(/\/$/, "");
 }
 
-function getBridgeHeaders(): Record<string, string> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
+// The sender refuses a call that says "JSON" and carries no body (connect, disconnect),
+// so the type is only named when there is one.
+function getBridgeHeaders(hasBody: boolean): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (hasBody) {
+    headers["Content-Type"] = "application/json";
+  }
   if (env.WHATSAPP_BRIDGE_SECRET) {
     headers["X-Bridge-Secret"] = env.WHATSAPP_BRIDGE_SECRET;
   }
@@ -21,7 +24,7 @@ function getBridgeHeaders(): Record<string, string> {
 async function bridgeFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const url = `${getBridgeUrl()}${path}`;
   const response = await fetch(url, {
-    headers: getBridgeHeaders(),
+    headers: getBridgeHeaders(Boolean(init?.body)),
     ...init,
   });
 

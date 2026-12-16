@@ -1,6 +1,7 @@
 import { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { env } from "../config";
+import { store } from "../store";
 import {
   bridgeConnect,
   bridgeGetStatus,
@@ -36,19 +37,40 @@ const webhookInboundSchema = z.object({
   mimeType: z.string().optional(),
 });
 
+const digits = (phone: string | null | undefined) => (phone ?? "").replace(/\D/g, "");
+
+/**
+ * The linked WhatsApp is the owner's own, so every customer, friend and group that writes
+ * to them arrives here too. Only the owner's saved number may ever get an answer.
+ */
+async function isFromOwner(businessId: string, fromPhone: string): Promise<boolean> {
+  const state = await store.getOnboardingState(businessId);
+  const owner = digits(state?.whatsapp?.customerPhoneE164);
+  return owner !== "" && owner === digits(fromPhone);
+}
+
 export async function registerWhatsAppRoutes(app: FastifyInstance): Promise<void> {
   // Connect — start Baileys session via bridge
   app.post("/whatsapp/connect", async (request) => {
-    const { businessId } = connectSchema.parse(request.body);
+    const { businessId, phoneE164, customerName } = connectSchema.parse(request.body);
 
     if (!env.WHATSAPP_BRIDGE_URL) {
       throw new Error("WhatsApp bridge is not configured (missing WHATSAPP_BRIDGE_URL)");
     }
 
     const session = await bridgeConnect(businessId);
+    const integration = await store.connectWhatsApp({
+      businessId,
+      phoneE164: phoneE164 ?? "",
+      customerName,
+      provider: "BAILEYS",
+      status: session.status === "connected" ? "CONNECTED" : "PENDING",
+      lastError: session.lastError,
+    });
     return {
       businessId,
       provider: "baileys",
+      integration,
       session,
     };
   });
@@ -71,6 +93,19 @@ export async function registerWhatsAppRoutes(app: FastifyInstance): Promise<void
     }
 
     const session = await bridgeGetStatus(businessId);
+    if (session.status === "connected") {
+      // The code was scanned: the settings page and the reports read this saved status.
+      const saved = (await store.getOnboardingState(businessId))?.whatsapp;
+      if (saved?.status !== "connected") {
+        await store.connectWhatsApp({
+          businessId,
+          phoneE164: saved?.customerPhoneE164 ?? "",
+          provider: "BAILEYS",
+          status: "CONNECTED",
+          lastError: null,
+        });
+      }
+    }
     return {
       provider: "baileys",
       status: session.status,
@@ -124,6 +159,10 @@ export async function registerWhatsAppRoutes(app: FastifyInstance): Promise<void
     }
 
     const payload = webhookInboundSchema.parse(request.body);
+
+    if (!(await isFromOwner(payload.businessId, payload.fromPhone))) {
+      return { ok: true, ignored: true };
+    }
 
     // Process asynchronously (don't block response)
     if (payload.imageBase64 && payload.mimeType) {

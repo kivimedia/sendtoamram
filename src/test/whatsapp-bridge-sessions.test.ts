@@ -13,11 +13,14 @@ type Handler = (update: Record<string, unknown>) => unknown;
 
 const sockets: Array<{ handlers: Record<string, Handler[]>; emit: (ev: string, u: Record<string, unknown>) => Promise<void> }> = [];
 
+const socketOptions: Array<Record<string, unknown>> = [];
+
 vi.mock("@whiskeysockets/baileys", () => ({
   DisconnectReason: { loggedOut: 401, restartRequired: 515 },
   useMultiFileAuthState: async () => ({ state: {}, saveCreds: () => undefined }),
   fetchLatestBaileysVersion: async () => ({ version: [2, 3000, 0] }),
-  makeWASocket: () => {
+  makeWASocket: (options: Record<string, unknown>) => {
+    socketOptions.push(options);
     const handlers: Record<string, Handler[]> = {};
     const sock = {
       handlers,
@@ -46,6 +49,7 @@ beforeEach(() => {
   vi.resetModules();
   vi.useFakeTimers();
   sockets.length = 0;
+  socketOptions.length = 0;
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "amram-wa-test-"));
   process.env.SESSIONS_DIR = dir;
 });
@@ -92,5 +96,43 @@ describe("WhatsApp sender sessions", () => {
     const s = await import("../../whatsapp-bridge/sessions");
     expect(await s.restoreSavedSessions()).toEqual([]);
     expect(sockets.length).toBe(0);
+  });
+
+  it("pressing Connect again after the retries ran out gets a full set of retries", async () => {
+    const s = await import("../../whatsapp-bridge/sessions");
+    await s.startSession("biz-b");
+    for (let i = 0; i < 6; i++) {
+      await sockets[sockets.length - 1].emit("connection.update", {
+        connection: "close",
+        lastDisconnect: { error: { output: { statusCode: 408 } } },
+      });
+      await vi.advanceTimersByTimeAsync(3500);
+    }
+    expect(s.getSessionStatus("biz-b").status).toBe("failed");
+
+    await s.startSession("biz-b");
+    const before = sockets.length;
+    await sockets[before - 1].emit("connection.update", {
+      connection: "close",
+      lastDisconnect: { error: { output: { statusCode: 515 } } },
+    });
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(sockets.length).toBe(before + 1);
+  });
+
+  it("a disconnected business stays disconnected", async () => {
+    const s = await import("../../whatsapp-bridge/sessions");
+    await s.startSession("biz-c");
+    await s.disconnectSession("biz-c");
+    await sockets[0].emit("connection.update", { connection: "close" });
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(sockets.length).toBe(1);
+  });
+
+  it("does not mark the owner online, which would silence their phone, and reads no messages", async () => {
+    const s = await import("../../whatsapp-bridge/sessions");
+    await s.startSession("biz-d");
+    expect(socketOptions[0].markOnlineOnConnect).toBe(false);
+    expect(sockets[0].handlers["messages.upsert"]).toBeUndefined();
   });
 });

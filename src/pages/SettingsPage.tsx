@@ -17,7 +17,7 @@ import {
   updateSettingsAccount,
   updateSettingsAccountant,
 } from "@/lib/api";
-import { getActiveBusinessId } from "@/lib/session";
+import { getActiveBusinessId, setActiveBusinessId } from "@/lib/session";
 import { useToast } from "@/hooks/use-toast";
 
 type SettingsTab = "account" | "inboxes" | "accountant" | "notifications" | "integrations" | "billing";
@@ -39,9 +39,35 @@ const providerLabel: Record<string, string> = {
   icloud: "iCloud",
 };
 
+const whatsAppStatusLabel: Record<string, string> = {
+  idle: "לא מחובר",
+  pending: "לא מחובר",
+  connecting: "מכין קוד QR...",
+  qr: "מחכה לסריקה",
+  connected: "מחובר",
+  failed: "החיבור נכשל, אפשר ללחוץ שוב",
+};
+
+// A link can open the right business on the right tab:
+// /settings?businessId=<id>&tab=integrations
+const readSettingsLink = (): { businessId: string | null; tab: SettingsTab } => {
+  const params = new URLSearchParams(window.location.search);
+  const linkedId = params.get("businessId");
+  if (linkedId) setActiveBusinessId(linkedId);
+  const tab = tabs.find((entry) => entry.id === params.get("tab"))?.id ?? "account";
+  return { businessId: linkedId ?? getActiveBusinessId(), tab };
+};
+
 const SettingsPage = () => {
-  const businessId = getActiveBusinessId();
-  const [activeTab, setActiveTab] = useState<SettingsTab>("account");
+  const [link] = useState(readSettingsLink);
+  const businessId = link.businessId;
+  const [activeTab, setActiveTab] = useState<SettingsTab>(link.tab);
+
+  useEffect(() => {
+    // The business id opens the account, so it does not stay in the address bar.
+    if (window.location.search) window.history.replaceState(null, "", "/settings");
+  }, []);
+
   const [accountForm, setAccountForm] = useState({
     fullName: "",
     email: "",
@@ -59,8 +85,6 @@ const SettingsPage = () => {
   });
   const [whatsAppPhone, setWhatsAppPhone] = useState("");
   const [whatsAppName, setWhatsAppName] = useState("");
-  const [whatsAppQrDataUrl, setWhatsAppQrDataUrl] = useState<string | null>(null);
-  const [whatsAppRuntimeStatus, setWhatsAppRuntimeStatus] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
@@ -91,34 +115,24 @@ const SettingsPage = () => {
     });
     setWhatsAppPhone(settingsQuery.data.whatsapp?.customerPhoneE164 ?? "");
     setWhatsAppName(settingsQuery.data.whatsapp?.customerName ?? "");
-    setWhatsAppRuntimeStatus(settingsQuery.data.whatsapp?.status ?? null);
-    setWhatsAppQrDataUrl(null);
   }, [settingsQuery.data]);
 
+  // The sender itself says where the link stands; the code changes every few seconds.
+  const whatsAppSessionQuery = useQuery({
+    queryKey: ["whatsapp-session", businessId],
+    queryFn: () => getWhatsAppSession(businessId as string),
+    enabled: Boolean(businessId) && activeTab === "integrations",
+    refetchInterval: (query) =>
+      ["connecting", "qr"].includes(query.state.data?.status ?? "") ? 2000 : false,
+  });
+  const whatsAppStatus = whatsAppSessionQuery.data?.status ?? "idle";
+  const whatsAppQrDataUrl = whatsAppSessionQuery.data?.qrDataUrl ?? null;
+
   useEffect(() => {
-    if (!businessId || !settingsQuery.data?.whatsapp) {
-      return;
+    if (whatsAppStatus === "connected") {
+      queryClient.invalidateQueries({ queryKey: ["settings", businessId] });
     }
-    if (settingsQuery.data.whatsapp.provider !== "baileys") {
-      return;
-    }
-    if (whatsAppRuntimeStatus === "connected" || whatsAppRuntimeStatus === "failed") {
-      return;
-    }
-
-    const interval = window.setInterval(() => {
-      getWhatsAppSession(businessId)
-        .then((session) => {
-          setWhatsAppRuntimeStatus(session.status);
-          setWhatsAppQrDataUrl(session.qrDataUrl);
-        })
-        .catch(() => {
-          // Polling is best-effort.
-        });
-    }, 3000);
-
-    return () => window.clearInterval(interval);
-  }, [businessId, settingsQuery.data?.whatsapp, whatsAppRuntimeStatus]);
+  }, [whatsAppStatus, businessId, queryClient]);
 
   const refreshAll = () => {
     queryClient.invalidateQueries({ queryKey: ["settings", businessId] });
@@ -207,20 +221,14 @@ const SettingsPage = () => {
         phoneE164: whatsAppPhone,
         customerName: whatsAppName || undefined,
       }),
-    onSuccess: (response) => {
+    onSuccess: () => {
       refreshAll();
-      setWhatsAppRuntimeStatus(response.session?.status ?? response.integration?.status ?? null);
-      setWhatsAppQrDataUrl(response.session?.qrDataUrl ?? null);
-      toast({
-        title: "WhatsApp status updated",
-        description: response.session?.lastError ?? response.integration?.lastError ?? "Connection saved.",
-        variant: (response.session?.status ?? response.integration?.status) === "failed" ? "destructive" : "default",
-      });
+      queryClient.invalidateQueries({ queryKey: ["whatsapp-session", businessId] });
     },
     onError: (error) => {
       toast({
-        title: "WhatsApp connection failed",
-        description: error instanceof Error ? error.message : "An unexpected WhatsApp error occurred.",
+        title: "חיבור WhatsApp נכשל",
+        description: error instanceof Error ? error.message : "אירעה שגיאה בחיבור WhatsApp.",
         variant: "destructive",
       });
     },
@@ -396,32 +404,34 @@ const SettingsPage = () => {
 
                     <SettingsCard title="WhatsApp">
                       <div className="grid sm:grid-cols-2 gap-4">
-                        <Field label="Main number (E.164)">
-                          <Input value={whatsAppPhone} onChange={(event) => setWhatsAppPhone(event.target.value)} placeholder="+972501234567" className="h-11" />
+                        <Field label="מספר הוואטסאפ העסקי">
+                          <Input dir="ltr" value={whatsAppPhone} onChange={(event) => setWhatsAppPhone(event.target.value)} placeholder="+972501234567" className="h-11" />
                         </Field>
-                        <Field label="Contact name">
-                          <Input value={whatsAppName} onChange={(event) => setWhatsAppName(event.target.value)} placeholder="Owner name" className="h-11" />
+                        <Field label="שם">
+                          <Input value={whatsAppName} onChange={(event) => setWhatsAppName(event.target.value)} placeholder="שם בעל העסק" className="h-11" />
                         </Field>
                       </div>
-                      {whatsAppQrDataUrl && data.whatsapp?.provider === "baileys" && (
+                      {whatsAppStatus === "qr" && whatsAppQrDataUrl && (
                         <div className="mt-4">
-                          <img src={whatsAppQrDataUrl} alt="WhatsApp QR" className="w-44 h-44 rounded-lg border border-border bg-white p-2" />
-                          <p className="text-xs text-muted-foreground mt-2">
-                            Scan with WhatsApp, then open Linked devices and tap Link a device.
+                          <img src={whatsAppQrDataUrl} alt="קוד QR לחיבור WhatsApp" className="w-64 h-64 max-w-full rounded-lg border border-border bg-white p-2" />
+                          <p className="text-sm text-foreground mt-2">
+                            בטלפון: וואטסאפ, הגדרות, מכשירים מקושרים, קישור מכשיר, ואז לסרוק את הקוד.
                           </p>
                         </div>
                       )}
                       <div className="mt-4 flex flex-wrap items-center gap-3">
-                        <Button variant="coral" onClick={() => connectWhatsAppMutation.mutate()} disabled={connectWhatsAppMutation.isPending}>
-                          {connectWhatsAppMutation.isPending ? "Connecting..." : "Connect WhatsApp"}
-                        </Button>
-                        <span className="text-sm text-muted-foreground">
-                          Status: {whatsAppRuntimeStatus ?? data.whatsapp?.status ?? "idle"} {data.whatsapp?.lastError ? `· ${data.whatsapp.lastError}` : ""}
-                        </span>
-                        <span className="text-sm text-muted-foreground">
-                          Provider: {data.whatsapp?.provider ?? "unknown"}
+                        {whatsAppStatus !== "connected" && (
+                          <Button variant="coral" onClick={() => connectWhatsAppMutation.mutate()} disabled={connectWhatsAppMutation.isPending || whatsAppStatus === "connecting" || whatsAppStatus === "qr"}>
+                            {connectWhatsAppMutation.isPending ? "מתחבר..." : "חבר WhatsApp"}
+                          </Button>
+                        )}
+                        <span className={`text-sm ${whatsAppStatus === "connected" ? "text-success font-medium" : "text-foreground"}`}>
+                          מצב: {whatsAppStatusLabel[whatsAppStatus] ?? whatsAppStatus}
                         </span>
                       </div>
+                      <p className="mt-3 text-sm text-foreground/70">
+                        החיבור משמש לשליחת הדוח החודשי ולהתראות אליך בלבד. המערכת לא שומרת את ההודעות שלך ולא עונה ללקוחות.
+                      </p>
                     </SettingsCard>
                   </div>
                 )}

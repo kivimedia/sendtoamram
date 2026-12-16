@@ -15,8 +15,12 @@ interface BridgeConfig {
 }
 
 export function registerBridgeRoutes(app: FastifyInstance, config: BridgeConfig): void {
+  // Reading the linked WhatsApp's incoming messages is off unless FORWARD_INBOUND=1: the
+  // linked number is the owner's own, so it would pass on every customer's message.
+  const onInboundMessage = process.env.FORWARD_INBOUND === "1" ? forwardInbound : undefined;
+
   // Callback for inbound messages → forward to Vercel webhook
-  function onInboundMessage(
+  function forwardInbound(
     businessId: string,
     fromPhone: string,
     text?: string,

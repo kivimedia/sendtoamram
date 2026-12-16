@@ -70,9 +70,13 @@ export async function startSession(
   // that must get past this: the drop handler marks the session "connecting" so
   // the app shows the right state, and without the flag the retry would stop here
   // and the business would sit at "connecting" forever.
-  if (!opts.reconnect && (session.status === "connected" || session.status === "connecting")) {
+  if (!opts.reconnect && ["connected", "connecting", "qr"].includes(session.status)) {
     return session;
   }
+
+  // Someone pressed Connect: start with a full set of retries. Codes nobody scanned use
+  // them up, and the one restart WhatsApp asks for after a scan needs at least one.
+  if (!opts.reconnect) session.retryCount = 0;
 
   session.status = "connecting";
   session.lastError = null;
@@ -90,6 +94,9 @@ export async function startSession(
       auth: state,
       printQRInTerminal: true,
       browser: ["SendToAmram", "Chrome", "1.0"],
+      // This is the owner's own WhatsApp: showing as online here would stop the
+      // notifications on their phone.
+      markOnlineOnConnect: false,
     });
 
     session.socket = socket;
@@ -97,6 +104,8 @@ export async function startSession(
     socket.ev.on("creds.update", saveCreds);
 
     socket.ev.on("connection.update", async (update) => {
+      // A socket that was replaced or disconnected on purpose has no say any more.
+      if (session.socket !== socket || sessions.get(businessId) !== session) return;
       const { connection, lastDisconnect, qr } = update;
 
       if (qr) {
@@ -136,9 +145,9 @@ export async function startSession(
       }
     });
 
-    // Handle inbound messages
-    socket.ev.on("messages.upsert", async (m) => {
-      if (!onInboundMessage) return;
+    // Handle inbound messages. Off unless asked for: this is the owner's own WhatsApp, so
+    // these are their customers' private messages and nothing here needs them.
+    if (onInboundMessage) socket.ev.on("messages.upsert", async (m) => {
 
       for (const msg of m.messages) {
         if (msg.key.fromMe) continue;
@@ -261,14 +270,13 @@ export async function sendDocument(
 
 export async function disconnectSession(businessId: string): Promise<void> {
   const session = getSession(businessId);
-  if (session.socket) {
-    session.socket.end(undefined);
-    session.socket = null;
-  }
+  const socket = session.socket;
+  session.socket = null;
   session.status = "idle";
   session.qrDataUrl = null;
   session.connectedJid = null;
   sessions.delete(businessId);
+  socket?.end(undefined);
 }
 
 export function listActiveSessions(): Array<{
