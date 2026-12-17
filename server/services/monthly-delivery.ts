@@ -93,7 +93,7 @@ export async function deliverMonthlyReport(
     `SELECT vendor_name AS "vendor", amount_cents AS "amountCents",
             currency, issued_at AS "issuedAt", category, status, type
      FROM documents
-     WHERE business_id = $1 AND issued_at >= $2 AND issued_at < $3
+     WHERE business_id = $1 AND issued_at >= $2 AND issued_at < $3 AND status <> 'IGNORED'
      ORDER BY issued_at ASC`,
     [biz.businessId, monthStart.toISOString(), nextMonth.toISOString()],
   );

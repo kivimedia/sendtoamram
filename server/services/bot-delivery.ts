@@ -147,7 +147,7 @@ export async function deliverNewInvoicesToBot(biz: BotContact, options: RunOptio
   const stuck = await pool.query<{ vendor: string; issuedAt: Date; state: string; attempts: number }>(
     `SELECT d.vendor_name AS vendor, d.issued_at AS "issuedAt", b.state, b.attempts
        FROM bot_deliveries b JOIN documents d ON d.id = b.document_id
-      WHERE b.business_id = $1 AND b.recipient = $2
+      WHERE b.business_id = $1 AND b.recipient = $2 AND d.status <> 'IGNORED'
         AND ((b.state = 'refused' AND b.attempts >= $3)
           OR (b.state = 'sending' AND (b.last_error IS NOT NULL OR b.claimed_at <= $4)))`,
     [biz.businessId, to, MAX_ATTEMPTS, new Date(now.getTime() - CLAIM_STALE_MS).toISOString()],

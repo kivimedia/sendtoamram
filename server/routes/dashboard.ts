@@ -10,7 +10,7 @@ const businessParamsSchema = z.object({
 });
 
 const documentQuerySchema = z.object({
-  status: z.enum(["all", "sent", "pending", "review"]).default("all"),
+  status: z.enum(["all", "sent", "pending", "review", "ignored"]).default("all"),
 });
 
 const chatMessageSchema = z.object({
@@ -25,7 +25,7 @@ const documentParamsSchema = z.object({
 
 const exportQuerySchema = z.object({
   format: z.enum(["csv"]).default("csv"),
-  status: z.enum(["all", "sent", "pending", "review"]).default("all"),
+  status: z.enum(["all", "sent", "pending", "review", "ignored"]).default("all"),
 });
 
 const updateDocumentSchema = z.object({
@@ -33,7 +33,7 @@ const updateDocumentSchema = z.object({
   comments: z.string().nullable().optional(),
   amountCents: z.number().int().optional(),
   vendorName: z.string().optional(),
-  status: z.enum(["sent", "pending", "review"]).optional(),
+  status: z.enum(["sent", "pending", "review", "ignored"]).optional(),
 });
 
 const sendMonthlyReportSchema = z.object({

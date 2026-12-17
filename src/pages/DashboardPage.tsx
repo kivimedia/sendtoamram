@@ -18,6 +18,7 @@ import {
   Search,
   Send,
   TrendingUp,
+  Undo2,
   AlertTriangle,
   CreditCard,
   Sparkles,
@@ -35,6 +36,7 @@ import {
 } from "@/components/ui/dialog";
 import {
   DocumentFilter,
+  DocumentStatus,
   DocumentUpdate,
   downloadDashboardExport,
   downloadMonthlyPdf,
@@ -62,7 +64,7 @@ const statusConfig: Record<string, { label: string; className: string; icon: typ
   sent: { label: "נשלח", className: "bg-success/10 text-success", icon: Check },
   pending: { label: "ממתין", className: "bg-warning/10 text-warning", icon: Clock },
   review: { label: "לבדיקה", className: "bg-coral-light text-coral", icon: AlertTriangle },
-  ignored: { label: "התעלם", className: "bg-muted text-muted-foreground", icon: X },
+  ignored: { label: "לא רלוונטי", className: "bg-muted text-muted-foreground", icon: X },
 };
 
 const sourceLabels: Record<string, string> = {
@@ -281,6 +283,18 @@ const DashboardPage = () => {
     },
   });
 
+  const statusMutation = useMutation({
+    mutationFn: ({ documentId, status }: { documentId: string; status: "ignored" | "pending" }) =>
+      updateDocument(businessId as string, documentId, { status }),
+    onSuccess: (_result, { status }) => {
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      toast({ title: status === "ignored" ? "המסמך עבר ל'לא רלוונטי'" : "המסמך חזר לרשימה" });
+    },
+    onError: () => {
+      toast({ title: "שגיאה", description: "לא הצלחנו לעדכן את המסמך", variant: "destructive" });
+    },
+  });
+
   const portalMutation = useMutation({
     mutationFn: async () => createBillingPortal(businessId as string),
     onSuccess: (data) => {
@@ -297,13 +311,11 @@ const DashboardPage = () => {
 
   const filteredDocuments = useMemo(() => {
     const docs = documentsQuery.data?.documents ?? [];
-    // Filter out ignored documents by default
-    const nonIgnored = docs.filter((doc) => doc.status !== "ignored");
     const term = searchTerm.trim().toLowerCase();
     if (!term) {
-      return nonIgnored;
+      return docs;
     }
-    return nonIgnored.filter((doc) => doc.vendor.toLowerCase().includes(term) || doc.category.toLowerCase().includes(term));
+    return docs.filter((doc) => doc.vendor.toLowerCase().includes(term) || doc.category.toLowerCase().includes(term));
   }, [documentsQuery.data?.documents, searchTerm]);
 
   if (!businessId) {
@@ -494,7 +506,7 @@ const DashboardPage = () => {
                 <div className="p-4 border-b border-border">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex gap-1">
-                      {(["all", "pending", "review"] as const).map((tab) => (
+                      {(["all", "pending", "review", "ignored"] as const).map((tab) => (
                         <button
                           key={tab}
                           onClick={() => setActiveTab(tab)}
@@ -502,7 +514,7 @@ const DashboardPage = () => {
                             activeTab === tab ? "bg-coral text-accent-foreground" : "text-muted-foreground hover:text-foreground"
                           }`}
                         >
-                          {tab === "all" ? "הכל" : tab === "pending" ? "ממתינות" : "לבדיקה"}
+                          {tab === "all" ? "הכל" : tab === "pending" ? "ממתינות" : tab === "review" ? "לבדיקה" : "לא רלוונטי"}
                         </button>
                       ))}
                     </div>
@@ -549,30 +561,24 @@ const DashboardPage = () => {
                           <span className={`hidden sm:inline px-2 py-1 rounded-md text-xs font-medium ${status.className}`}>
                             {status.label}
                           </span>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                            onClick={async (e) => {
-                              e.stopPropagation();
-                              if (confirm("התעלם ממסמך זה? הוא יסומן כ'לא רלוונטי' ולא יישלח לרואה החשבון.")) {
-                                try {
-                                  await updateDocument(businessId as string, doc.id, { status: "ignored" });
-                                  queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-                                  toast({ title: "המסמך סומן כמתעלם" });
-                                } catch (error) {
-                                  toast({
-                                    title: "שגיאה",
-                                    description: "לא הצלחנו לעדכן את המסמך",
-                                    variant: "destructive",
-                                  });
+                          {/* What already went to the accountant cannot be held back any more. */}
+                          {doc.status !== "sent" && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className={`h-8 w-8 text-muted-foreground ${doc.status === "ignored" ? "hover:text-foreground" : "hover:text-destructive"}`}
+                              onClick={() => {
+                                if (doc.status === "ignored") {
+                                  statusMutation.mutate({ documentId: doc.id, status: "pending" });
+                                } else if (confirm("התעלם ממסמך זה? הוא יעבור ל'לא רלוונטי' ולא יישלח לרואה החשבון.")) {
+                                  statusMutation.mutate({ documentId: doc.id, status: "ignored" });
                                 }
-                              }
-                            }}
-                            title="התעלם ממסמך זה"
-                          >
-                            <X className="w-4 h-4" />
-                          </Button>
+                              }}
+                              title={doc.status === "ignored" ? "החזר לרשימה" : "התעלם ממסמך זה"}
+                            >
+                              {doc.status === "ignored" ? <Undo2 className="w-4 h-4" /> : <X className="w-4 h-4" />}
+                            </Button>
+                          )}
                           <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setSelectedDocumentId(doc.id)}>
                             <Eye className="w-4 h-4" />
                           </Button>
@@ -760,11 +766,12 @@ const DashboardPage = () => {
                 <select
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
                   value={editForm.status ?? "pending"}
-                  onChange={(e) => setEditForm((f) => ({ ...f, status: e.target.value as "sent" | "pending" | "review" }))}
+                  onChange={(e) => setEditForm((f) => ({ ...f, status: e.target.value as DocumentStatus }))}
                 >
                   <option value="pending">ממתין</option>
                   <option value="review">לבדיקה</option>
                   <option value="sent">נשלח</option>
+                  <option value="ignored">לא רלוונטי</option>
                 </select>
               </div>
               <div>

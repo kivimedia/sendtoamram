@@ -48,6 +48,17 @@ describe("parseGoogleStatement", () => {
   });
 });
 
+describe("a Google statement with a fees line", () => {
+  // October 2026 had 0.07 in fees. Unread, the document waits for review and never reaches the bot.
+  const t = "881.14 Google Ads\n8,566.33\n0.07\n-8,381.14\n1,066.40\n";
+  it("counts the fees as part of the month's expense", () => {
+    expect(c.parseGoogleStatement(t, 106640)).toEqual({ ok: true, opening: 88114, activity: 856640, payments: -838114, closing: 106640 });
+  });
+  it("still refuses numbers that do not add up", () => {
+    expect(c.parseGoogleStatement(t.replace("0.07", "0.08"), null).ok).toBe(false);
+  });
+});
+
 describe("parseMetaReceiptSnippet", () => {
   it("reads the transaction, amount and currency", () => {
     const s = "Receipt for 123 (123) Transaction ID 111-222 Payment summary Amount billed $1,176.22 USD Date range Nov 23, 2026";

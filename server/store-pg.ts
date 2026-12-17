@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { pool } from "./db";
-import { documentIdsWithFiles } from "./services/ad-invoices";
+import { documentIdsWithFiles, ensureAdInvoiceSchema } from "./services/ad-invoices";
 import { amountDeltaPercent, formatTotals, shekelCents, totalsByCurrency } from "./services/money";
 
 // A document with no inbox came from WhatsApp, unless an ad platform collector posted it.
@@ -546,7 +546,7 @@ export class AppStorePg {
          COUNT(*) FILTER (WHERE status = 'SENT')::int AS sent,
          COUNT(*) FILTER (WHERE status = 'PENDING')::int AS pending,
          COUNT(*) FILTER (WHERE status = 'REVIEW')::int AS review
-       FROM documents WHERE business_id = $1`,
+       FROM documents WHERE business_id = $1 AND status <> 'IGNORED'`,
       [businessId],
     );
 
@@ -562,13 +562,13 @@ export class AppStorePg {
 
     const currentRow = await this.queryOne(
       `SELECT COUNT(*)::int AS documents
-       FROM documents WHERE business_id = $1 AND issued_at >= $2`,
+       FROM documents WHERE business_id = $1 AND status <> 'IGNORED' AND issued_at >= $2`,
       [businessId, monthStart.toISOString()],
     );
 
     const prevRow = await this.queryOne(
       `SELECT COUNT(*)::int AS documents
-       FROM documents WHERE business_id = $1 AND issued_at >= $2 AND issued_at < $3`,
+       FROM documents WHERE business_id = $1 AND status <> 'IGNORED' AND issued_at >= $2 AND issued_at < $3`,
       [businessId, prevMonthStart.toISOString(), monthStart.toISOString()],
     );
 
@@ -577,7 +577,7 @@ export class AppStorePg {
               COALESCE(SUM(amount_cents), 0)::float8 AS total,
               COALESCE(SUM(amount_cents) FILTER (WHERE issued_at >= $3), 0)::float8 AS current,
               COALESCE(SUM(amount_cents) FILTER (WHERE issued_at >= $2 AND issued_at < $3), 0)::float8 AS previous
-       FROM documents WHERE business_id = $1 GROUP BY 1`,
+       FROM documents WHERE business_id = $1 AND status <> 'IGNORED' GROUP BY 1`,
       [businessId, prevMonthStart.toISOString(), monthStart.toISOString()],
     )) as Array<{ currency: string; total: number; current: number; previous: number }>;
     const amountsOf = (key: "total" | "current" | "previous") =>
@@ -652,7 +652,7 @@ export class AppStorePg {
   async getDashboardDocuments(businessId: string, status: string) {
     await this.getBusinessOrThrow(businessId);
 
-    const statusFilter = status === "all" ? "" : "AND d.status = $2";
+    const statusFilter = status === "all" ? "AND d.status <> 'IGNORED'" : "AND d.status = $2";
     const params: any[] = [businessId];
     if (status !== "all") {
       params.push(status.toUpperCase());
@@ -788,7 +788,7 @@ export class AppStorePg {
         );
         const recentDocs = await this.query(
           `SELECT vendor_name AS vendor, amount_cents AS "amountCents", currency, category, status, issued_at AS "issuedAt"
-           FROM documents WHERE business_id = $1 ORDER BY issued_at DESC LIMIT 20`,
+           FROM documents WHERE business_id = $1 AND status <> 'IGNORED' ORDER BY issued_at DESC LIMIT 20`,
           [payload.businessId],
         );
         replyText = await chatResponse(
@@ -1145,6 +1145,8 @@ export class AppStorePg {
       [businessId, documentId],
     );
     if (!doc) throw new Error("Document not found");
+
+    if (updates.status?.toUpperCase() === "IGNORED") await ensureAdInvoiceSchema();
 
     const sets: string[] = [];
     const vals: any[] = [];
@@ -1692,7 +1694,7 @@ export class AppStorePg {
               MAX(d.created_at) AS "lastDocumentAt"
        FROM accountant_contacts ac
        JOIN businesses b ON b.id = ac.business_id
-       LEFT JOIN documents d ON d.business_id = b.id
+       LEFT JOIN documents d ON d.business_id = b.id AND d.status <> 'IGNORED'
        WHERE LOWER(ac.email) = $1
        GROUP BY b.id, b.name
        ORDER BY b.name ASC`,
@@ -1716,6 +1718,7 @@ export class AppStorePg {
               MAX(issued_at) AS "lastSeenAt"
        FROM documents
        WHERE business_id = $1
+         AND status <> 'IGNORED'
          AND issued_at > now() - interval '12 months'
          AND vendor_name IS NOT NULL
        GROUP BY vendor_name

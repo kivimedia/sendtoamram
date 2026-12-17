@@ -9,7 +9,7 @@ export type InboxAuthMethod = "MANUAL" | "OAUTH";
 export type OAuthProvider = "gmail" | "outlook";
 export type DocumentSource = "EMAIL" | "WHATSAPP";
 export type DocumentType = "INVOICE" | "RECEIPT" | "SUBSCRIPTION" | "PAYMENT_CONFIRMATION";
-export type DocumentStatus = "SENT" | "PENDING" | "REVIEW";
+export type DocumentStatus = "SENT" | "PENDING" | "REVIEW" | "IGNORED";
 export type MessageDirection = "USER" | "BOT";
 export type MessageChannel = "WEBCHAT" | "WHATSAPP";
 export type WhatsAppIntegrationStatus = "CONNECTED" | "PENDING" | "FAILED";
@@ -168,6 +168,7 @@ const STATUS_MAP = {
   sent: "SENT",
   pending: "PENDING",
   review: "REVIEW",
+  ignored: "IGNORED",
 } as const;
 
 const VENDORS = [
@@ -876,7 +877,7 @@ export class AppStore {
     this.getBusinessOrThrow(businessId);
     const target = STATUS_MAP[status];
     const documents = this.data.documents
-      .filter((entry) => entry.businessId === businessId && (target ? entry.status === target : true))
+      .filter((entry) => entry.businessId === businessId && (target ? entry.status === target : entry.status !== "IGNORED"))
       .sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
 
     return {

@@ -1,6 +1,7 @@
 export type InboxProvider = "gmail" | "outlook" | "imap" | "yahoo" | "icloud";
 export type OAuthProvider = "gmail" | "outlook";
-export type DocumentFilter = "all" | "sent" | "pending" | "review";
+export type DocumentStatus = "sent" | "pending" | "review" | "ignored";
+export type DocumentFilter = "all" | DocumentStatus;
 
 export interface ConnectedInbox {
   id: string;
@@ -88,7 +89,7 @@ export interface DashboardDocument {
   currency: string;
   issuedAt: string;
   category: string;
-  status: "sent" | "pending" | "review";
+  status: DocumentStatus;
   source: "email" | "whatsapp" | "google_ads" | "meta_ads";
   provider: string;
   type?: string;
@@ -111,7 +112,7 @@ export interface DocumentUpdate {
   comments?: string | null;
   amountCents?: number;
   vendorName?: string;
-  status?: "sent" | "pending" | "review";
+  status?: DocumentStatus;
 }
 
 export interface DashboardChatMessage {

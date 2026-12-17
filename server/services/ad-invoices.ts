@@ -80,6 +80,15 @@ export function ensureAdInvoiceSchema(): Promise<void> {
         await pool.query(`ALTER TABLE documents DROP CONSTRAINT documents_source_check,
           ADD CONSTRAINT documents_source_check CHECK (source = ANY (ARRAY['EMAIL', 'WHATSAPP', ${AD_SOURCES.map((s) => `'${s}'`).join(", ")}]))`);
       }
+      // The owner's "ignore" needs a status of its own: until 17-Dec-2026 every press answered 400.
+      const status = await pool.query<{ def: string }>(
+        `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
+          WHERE conrelid = 'documents'::regclass AND conname = 'documents_status_check'`,
+      );
+      if (status.rows.length > 0 && !status.rows[0].def.includes("'IGNORED'")) {
+        await pool.query(`ALTER TABLE documents DROP CONSTRAINT documents_status_check,
+          ADD CONSTRAINT documents_status_check CHECK (status = ANY (ARRAY['SENT', 'PENDING', 'REVIEW', 'IGNORED']))`);
+      }
       await pool.query(
         `CREATE UNIQUE INDEX IF NOT EXISTS documents_business_external_ref
            ON documents (business_id, external_ref) WHERE external_ref IS NOT NULL`,
@@ -215,7 +224,7 @@ export async function storedFilesForPeriod(
   const r = await pool.query<{ filename: string; content: Buffer; size_bytes: number }>(
     `SELECT f.filename, f.content, f.size_bytes
        FROM document_files f JOIN documents d ON d.id = f.document_id
-      WHERE f.business_id = $1 AND d.issued_at >= $2 AND d.issued_at < $3
+      WHERE f.business_id = $1 AND d.issued_at >= $2 AND d.issued_at < $3 AND d.status <> 'IGNORED'
       ORDER BY d.issued_at ASC`,
     [businessId, from.toISOString(), to.toISOString()],
   );

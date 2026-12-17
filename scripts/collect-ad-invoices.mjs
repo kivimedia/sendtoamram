@@ -64,11 +64,14 @@ export const toCents = (s) => Math.round(Number(String(s).replace(/,/g, "")) * 1
 
 /**
  * Reads the four summary numbers at the top of a Google Ads statement (pdftotext -layout):
- * opening balance, the month's activity, payments (negative), closing balance. Valid only when
- * they add up and the closing amount matches what the documents page lists.
+ * opening balance, the month's activity, payments (negative), closing balance. Some months have a
+ * fees line after the activity; it is part of the month's expense. Valid only when they add up
+ * and the closing amount matches what the documents page lists.
  */
 export function parseGoogleStatement(text, listedClosingCents) {
-  const nums = (text.match(MONEY) || []).slice(0, 4).map(toCents);
+  const all = (text.match(MONEY) || []).slice(0, 5).map(toCents);
+  const withFees = all.length === 5 && all[3] < 0 && all[0] + all[1] + all[2] + all[3] === all[4];
+  const nums = withFees ? [all[0], all[1] + all[2], all[3], all[4]] : all.slice(0, 4);
   if (nums.length < 4) return { ok: false, reason: "summary numbers not found" };
   const [opening, activity, payments, closing] = nums;
   if (opening + activity + payments !== closing) return { ok: false, reason: "summary does not add up", nums };
