@@ -2,6 +2,7 @@ import { FastifyInstance } from "fastify";
 import {
   startSession,
   getSessionStatus,
+  getFileReactions,
   sendMessage,
   sendDocument,
   disconnectSession,
@@ -102,6 +103,16 @@ export function registerBridgeRoutes(app: FastifyInstance, config: BridgeConfig)
         mimetype || "application/pdf",
         caption,
       );
+    },
+  );
+
+  // Reactions (an expenses bot's tick) to files sent from here, by message id
+  app.post<{ Params: { businessId: string }; Body: { messageIds: string[] } }>(
+    "/sessions/:businessId/file-reactions",
+    async (request) => {
+      const { businessId } = request.params;
+      const { messageIds } = request.body;
+      return { reactions: getFileReactions(businessId, messageIds) };
     },
   );
 

@@ -11,6 +11,8 @@ const MAX_ATTEMPTS = 3;
 const RETRY_AFTER_MS = 60 * 60_000;
 // A claim older than this belongs to a run that died or never heard back.
 const CLAIM_STALE_MS = 10 * 60_000;
+// The bot ticks a file within seconds. After this long nobody asks the sender about it any more.
+const TICK_WAIT_MS = 7 * 24 * 60 * 60_000;
 
 /** The files land in the owner's own WhatsApp, so only during the day. */
 function isDaytimeInIsrael(now: Date): boolean {
@@ -47,6 +49,8 @@ export function ensureBotDeliverySchema(): Promise<void> {
       sent_at timestamptz,
       UNIQUE (business_id, recipient, sha256)
     )`);
+    await pool.query(`ALTER TABLE bot_deliveries ADD COLUMN IF NOT EXISTS bot_reaction text`);
+    await pool.query(`ALTER TABLE bot_deliveries ADD COLUMN IF NOT EXISTS bot_reaction_at timestamptz`);
   })().catch((error) => {
     schemaReady = null;
     throw error;
@@ -67,6 +71,10 @@ export interface BotDeliveryResult {
   waitingForReview: number;
   /** What a person has to look at, in plain words. */
   problems: string[];
+  /** Files the bot put a reaction on since the last run, with the reaction. */
+  ticked: string[];
+  /** Sent in the last week with no reaction yet. For the record only: no tick proves nothing. */
+  notTicked: string[];
   messageId?: string;
   reason?: string;
 }
@@ -91,7 +99,7 @@ const describe = (doc: { vendor: string; issuedAt: Date }) =>
 /** Sends one business's new invoices to its expenses bot. Safe to run at any time, any number of times. */
 export async function deliverNewInvoicesToBot(biz: BotContact, options: RunOptions = {}): Promise<BotDeliveryResult> {
   const now = options.now ?? new Date();
-  const result: BotDeliveryResult = { sent: 0, waitingForReview: 0, problems: [] };
+  const result: BotDeliveryResult = { sent: 0, waitingForReview: 0, problems: [], ticked: [], notTicked: [] };
   const to = expenseBotNumber({ email: biz.accountantEmail, phone: biz.accountantPhone });
   if (!to) return { ...result, reason: "the accountant is not an expenses bot" };
   await ensureBotDeliverySchema();
@@ -134,6 +142,8 @@ export async function deliverNewInvoicesToBot(biz: BotContact, options: RunOptio
     else await sendFiles(biz, to, waiting.rows, now, options.gapMs ?? 5_000, result);
   }
 
+  await noteBotTicks(biz, to, now, result);
+
   const stuck = await pool.query<{ vendor: string; issuedAt: Date; state: string; attempts: number }>(
     `SELECT d.vendor_name AS vendor, d.issued_at AS "issuedAt", b.state, b.attempts
        FROM bot_deliveries b JOIN documents d ON d.id = b.document_id
@@ -150,6 +160,37 @@ export async function deliverNewInvoicesToBot(biz: BotContact, options: RunOptio
     );
   }
   return result;
+}
+
+async function noteBotTicks(biz: BotContact, to: string, now: Date, result: BotDeliveryResult): Promise<void> {
+  const open = await pool.query<{ id: string; messageId: string; vendor: string; issuedAt: Date }>(
+    `SELECT b.id, b.message_id AS "messageId", d.vendor_name AS vendor, d.issued_at AS "issuedAt"
+       FROM bot_deliveries b JOIN documents d ON d.id = b.document_id
+      WHERE b.business_id = $1 AND b.recipient = $2 AND b.state = 'sent' AND b.message_id IS NOT NULL
+        AND b.bot_reaction IS NULL AND b.claimed_at > $3
+      ORDER BY b.claimed_at`,
+    [biz.businessId, to, new Date(now.getTime() - TICK_WAIT_MS).toISOString()],
+  );
+  if (open.rows.length === 0) return;
+
+  let reactions: Record<string, { text: string; at: string }> = {};
+  try {
+    const { bridgeGetFileReactions } = await import("./whatsapp-bridge-client");
+    reactions = await bridgeGetFileReactions(biz.businessId, open.rows.map((row) => row.messageId));
+  } catch (error) {
+    console.error(`[bot-delivery] no ticks read for ${biz.businessName}:`, error);
+  }
+  for (const row of open.rows) {
+    const reaction = reactions[row.messageId];
+    if (!reaction) {
+      result.notTicked.push(describe(row));
+      continue;
+    }
+    await pool.query(`UPDATE bot_deliveries SET bot_reaction = $2, bot_reaction_at = $3 WHERE id = $1`, [
+      row.id, reaction.text, reaction.at,
+    ]);
+    result.ticked.push(`${describe(row)}: ${reaction.text}`);
+  }
 }
 
 async function sendFiles(
@@ -208,9 +249,9 @@ async function sendFiles(
 
 /** Every business whose accountant is an expenses bot and whose automatic sending is on. */
 export async function deliverNewInvoicesToBots(options: RunOptions = {}): Promise<{
-  sent: number; waitingForReview: number; problems: string[];
+  sent: number; waitingForReview: number; problems: string[]; ticked: string[]; notTicked: string[];
 }> {
-  const total = { sent: 0, waitingForReview: 0, problems: [] as string[] };
+  const total = { sent: 0, waitingForReview: 0, problems: [] as string[], ticked: [] as string[], notTicked: [] as string[] };
   const contacts = await pool.query<BotContact>(
     `SELECT b.id AS "businessId", b.name AS "businessName", ac.email AS "accountantEmail", ac.phone AS "accountantPhone"
        FROM businesses b JOIN accountant_contacts ac ON ac.business_id = b.id
@@ -223,6 +264,8 @@ export async function deliverNewInvoicesToBots(options: RunOptions = {}): Promis
       total.sent += result.sent;
       total.waitingForReview += result.waitingForReview;
       total.problems.push(...result.problems.map((p) => `${biz.businessName}: ${p}`));
+      total.ticked.push(...result.ticked.map((t) => `${biz.businessName}: ${t}`));
+      total.notTicked.push(...result.notTicked.map((t) => `${biz.businessName}: ${t}`));
     } catch (error) {
       console.error(`[bot-delivery] failed for ${biz.businessName}:`, error);
       total.problems.push(`${biz.businessName}: the run failed (${error instanceof Error ? error.message : String(error)})`);

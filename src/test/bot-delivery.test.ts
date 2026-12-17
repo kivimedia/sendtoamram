@@ -21,6 +21,9 @@ const bridge = {
   error: null as Error | null,
   onSend: null as null | (() => Promise<void>),
   sent: [] as Array<{ to: string; fileName: string; caption?: string; text: string }>,
+  reactions: {} as Record<string, { text: string; at: string }>,
+  reactionsError: null as Error | null,
+  asked: [] as string[][],
 };
 vi.mock("../../server/services/whatsapp-bridge-client", () => ({
   bridgeGetStatus: vi.fn(async () => ({ status: bridge.status })),
@@ -29,6 +32,11 @@ vi.mock("../../server/services/whatsapp-bridge-client", () => ({
     if (bridge.error) throw bridge.error;
     bridge.sent.push({ to, fileName, caption, text: file.toString() });
     return { ok: true, messageId: `WA-${bridge.sent.length}` };
+  }),
+  bridgeGetFileReactions: vi.fn(async (_biz: string, ids: string[]) => {
+    bridge.asked.push(ids);
+    if (bridge.reactionsError) throw bridge.reactionsError;
+    return Object.fromEntries(ids.filter((id) => bridge.reactions[id]).map((id) => [id, bridge.reactions[id]]));
   }),
 }));
 vi.mock("../../server/services/pdf", () => ({ generateMonthlyReport: vi.fn(async () => Buffer.from("%PDF summary")) }));
@@ -88,8 +96,9 @@ beforeEach(async () => {
     `INSERT INTO accountant_contacts (business_id, name, phone, bot_invoices_since) VALUES ($1, 'עמרם', $2, '2026-12-01T00:00:00Z')`,
     [BIZ, BOT],
   );
-  Object.assign(bridge, { status: "connected", error: null, onSend: null });
+  Object.assign(bridge, { status: "connected", error: null, onSend: null, reactions: {}, reactionsError: null });
   bridge.sent.length = 0;
+  bridge.asked.length = 0;
 });
 
 describe("each new invoice goes to the expenses bot once", () => {
@@ -215,5 +224,40 @@ describe("when a send fails", () => {
     let first = true;
     bridge.onSend = async () => { if (first) { first = false; throw new Error("fetch failed"); } };
     expect(await run()).toMatchObject({ sent: 1 });
+  });
+});
+
+describe("the bot's tick on a file we sent", () => {
+  const tickOf = async (id: string) =>
+    (await h.db.query(`SELECT bot_reaction AS r, bot_reaction_at AS at FROM bot_deliveries WHERE document_id = $1`, [id])).rows[0] as
+      { r: string | null; at: Date | null };
+
+  it("is written down once it comes, and then nobody asks again", async () => {
+    const id = await addDoc();
+    expect(await run()).toMatchObject({ sent: 1, ticked: [], notTicked: [expect.stringContaining("Meta Ads")] });
+    bridge.reactions["WA-1"] = { text: "✅", at: "2027-01-07T10:00:09.000Z" };
+    expect(await run(later(10))).toMatchObject({ sent: 0, problems: [], ticked: [expect.stringContaining("✅")], notTicked: [] });
+    expect(await tickOf(id)).toMatchObject({ r: "✅", at: new Date("2027-01-07T10:00:09.000Z") });
+    const asked = bridge.asked.length;
+    await run(later(20));
+    expect(bridge.asked).toHaveLength(asked);
+  });
+
+  it("a missing tick is reported but is never a problem and never causes a second send", async () => {
+    await addDoc();
+    await run();
+    expect(await run(later(24 * 60))).toMatchObject({ sent: 0, problems: [], notTicked: [expect.stringContaining("Meta Ads")] });
+    expect(bridge.sent).toHaveLength(1);
+    const asked = bridge.asked.length;
+    await run(later(8 * 24 * 60)); // a week on, it stops asking
+    expect(bridge.asked).toHaveLength(asked);
+  });
+
+  it("a sender that cannot tell (an older version, or down) changes nothing for the invoices", async () => {
+    await addDoc();
+    bridge.reactionsError = new Error("Bridge API /x failed (404): not found");
+    expect(await run()).toMatchObject({ sent: 1, problems: [] });
+    await addDoc();
+    expect(await run(later(10))).toMatchObject({ sent: 1, problems: [] });
   });
 });

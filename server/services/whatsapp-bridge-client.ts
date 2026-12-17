@@ -96,6 +96,20 @@ export async function bridgeSendDocument(
 }
 
 /**
+ * Reactions to files sent via the bridge (an expenses bot ticks what it took), by message id.
+ */
+export async function bridgeGetFileReactions(
+  businessId: string,
+  messageIds: string[],
+): Promise<Record<string, { text: string; at: string }>> {
+  const data = await bridgeFetch<{ reactions: Record<string, { text: string; at: string }> }>(
+    `/sessions/${businessId}/file-reactions`,
+    { method: "POST", body: JSON.stringify({ messageIds }) },
+  );
+  return data.reactions;
+}
+
+/**
  * Disconnect/destroy a Baileys session.
  */
 export async function bridgeDisconnect(

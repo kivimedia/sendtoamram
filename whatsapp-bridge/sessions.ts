@@ -42,6 +42,69 @@ function getSession(businessId: string): SessionInfo {
   return sessions.get(businessId)!;
 }
 
+export interface FileReaction {
+  text: string;
+  at: string;
+}
+
+interface SentFile {
+  sentAt: string;
+  reaction?: FileReaction;
+}
+
+// The files this sender sent, so it can tell that an expenses bot ticked one. Kept beside the
+// saved link, because the tick can come after a restart.
+const MAX_SENT_FILES = 500;
+
+function sentFilesPath(businessId: string): string {
+  return path.join(getSessionDir(businessId), "sent-files.json");
+}
+
+function readSentFiles(businessId: string): Record<string, SentFile> {
+  try {
+    const saved = JSON.parse(fs.readFileSync(sentFilesPath(businessId), "utf8"));
+    return saved && typeof saved === "object" ? saved : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Never throws: the file is already sent, and an error here would look like a failed send. */
+function writeSentFiles(businessId: string, files: Record<string, SentFile>): void {
+  try {
+    const newest = Object.entries(files).slice(-MAX_SENT_FILES);
+    const target = sentFilesPath(businessId);
+    fs.writeFileSync(`${target}.tmp`, JSON.stringify(Object.fromEntries(newest)));
+    fs.renameSync(`${target}.tmp`, target);
+  } catch (err) {
+    console.error(`[${businessId}] Could not save the list of sent files:`, err);
+  }
+}
+
+/** Reactions to files this sender sent. Any other message is ignored and never written down. */
+function noteReactions(businessId: string, events: BaileysEventMap["messages.reaction"]): void {
+  const files = readSentFiles(businessId);
+  let changed = false;
+  for (const { key, reaction } of events) {
+    const file = key?.id ? files[key.id] : undefined;
+    if (!file || reaction.key?.fromMe) continue;
+    if (reaction.text) file.reaction = { text: reaction.text, at: new Date().toISOString() };
+    else delete file.reaction;
+    changed = true;
+  }
+  if (changed) writeSentFiles(businessId, files);
+}
+
+export function getFileReactions(businessId: string, messageIds: string[]): Record<string, FileReaction> {
+  const files = readSentFiles(businessId);
+  const found: Record<string, FileReaction> = {};
+  for (const id of messageIds) {
+    const reaction = files[id]?.reaction;
+    if (reaction) found[id] = reaction;
+  }
+  return found;
+}
+
 export function getSessionStatus(businessId: string): {
   businessId: string;
   status: string;
@@ -144,6 +207,9 @@ export async function startSession(
         console.log(`[${businessId}] Connected as ${session.connectedJid}`);
       }
     });
+
+    // Only reactions, and of those only the ones on files we sent: an expenses bot ticks what it took.
+    socket.ev.on("messages.reaction", (events) => noteReactions(businessId, events));
 
     // Handle inbound messages. Off unless asked for: this is the owner's own WhatsApp, so
     // these are their customers' private messages and nothing here needs them.
@@ -265,6 +331,9 @@ export async function sendDocument(
     mimetype,
     ...(caption ? { caption } : {}),
   });
+  if (result?.key?.id) {
+    writeSentFiles(businessId, { ...readSentFiles(businessId), [result.key.id]: { sentAt: new Date().toISOString() } });
+  }
   return { ok: true, messageId: result?.key?.id ?? undefined };
 }
 
