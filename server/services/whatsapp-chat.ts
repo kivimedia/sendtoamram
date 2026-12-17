@@ -1,5 +1,6 @@
 import { store } from "../store";
 import { bridgeSendText } from "./whatsapp-bridge-client";
+import { formatTotals } from "./money";
 import { chatResponse, isAiEnabled, extractInvoiceFromImage } from "./ai";
 
 /**
@@ -109,7 +110,7 @@ export async function handleWhatsAppMediaInbound(
     });
 
     const amount = extracted.amountCents > 0
-      ? `₪${(extracted.amountCents / 100).toLocaleString("he-IL")}`
+      ? formatTotals([extracted])
       : "סכום לא ידוע";
 
     await bridgeSendText(

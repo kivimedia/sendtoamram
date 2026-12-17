@@ -1,5 +1,11 @@
 import { store } from "../store";
 import { env } from "../config";
+import { formatTotals } from "./money";
+
+/** "~$650": about what this vendor usually charges, in its own currency. Empty when unknown. */
+export function usualAmount(alert: { avgAmountCents: number; currency?: string | null }): string {
+  return alert.avgAmountCents > 0 ? `~${formatTotals([{ amountCents: alert.avgAmountCents, currency: alert.currency }])}` : "";
+}
 
 /**
  * Detect vendor patterns — looks at last 12 months of documents
@@ -91,7 +97,7 @@ export async function checkMissingReceipts(businessId: string): Promise<number> 
  */
 export async function sendMissingReceiptAlerts(
   businessId: string,
-  alerts: Array<{ id: string; vendorName: string; expectedMonth: string; avgAmountCents: number }>,
+  alerts: Array<{ id: string; vendorName: string; expectedMonth: string; avgAmountCents: number; currency?: string | null }>,
 ): Promise<number> {
   if (alerts.length === 0) return 0;
 
@@ -105,10 +111,7 @@ export async function sendMissingReceiptAlerts(
       const resend = new Resend(env.RESEND_API_KEY);
 
       const alertRows = alerts.map((a) => {
-        const amount = a.avgAmountCents > 0
-          ? `~₪${(a.avgAmountCents / 100).toLocaleString("he-IL")}`
-          : "";
-        return `<tr><td style="padding:6px 12px;border-bottom:1px solid #eee;">${a.vendorName}</td><td style="padding:6px 12px;border-bottom:1px solid #eee;">${a.expectedMonth}</td><td style="padding:6px 12px;border-bottom:1px solid #eee;">${amount}</td></tr>`;
+        return `<tr><td style="padding:6px 12px;border-bottom:1px solid #eee;">${a.vendorName}</td><td style="padding:6px 12px;border-bottom:1px solid #eee;">${a.expectedMonth}</td><td style="padding:6px 12px;border-bottom:1px solid #eee;">${usualAmount(a)}</td></tr>`;
       }).join("\n");
 
       const accountant = await store.getAccountantForBusiness(businessId);
@@ -153,10 +156,8 @@ export async function sendMissingReceiptAlerts(
       const session = await bridgeGetStatus(businessId);
       if (session.status === "connected" && session.connectedJid) {
         const lines = alerts.map((a) => {
-          const amount = a.avgAmountCents > 0
-            ? ` (~₪${(a.avgAmountCents / 100).toLocaleString("he-IL")})`
-            : "";
-          return `• ${a.vendorName} – ${a.expectedMonth}${amount}`;
+          const amount = usualAmount(a);
+          return `• ${a.vendorName} - ${a.expectedMonth}${amount ? ` (${amount})` : ""}`;
         });
         const message = `⚠️ חשבוניות חסרות עבור ${summary.business.name}:\n\n${lines.join("\n")}\n\nבדוק/י בדשבורד.`;
         await bridgeSendText(businessId, session.connectedJid, message);

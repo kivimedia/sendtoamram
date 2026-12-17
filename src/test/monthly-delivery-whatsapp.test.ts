@@ -130,26 +130,6 @@ describe("delivering the monthly report", () => {
     expect(caption).toContain("$826");
   });
 
-  it("sends the SUMIT expenses bot only the receipts: it books every file as an expense, so a summary would count twice", async () => {
-    storedFiles = [
-      { filename: "meta.pdf", content: Buffer.from("%PDF meta") },
-      { filename: "google.pdf", content: Buffer.from("%PDF google") },
-    ];
-    const { deliverMonthlyReport } = await import("../../server/services/monthly-delivery");
-    const bot = { ...BIZ, accountantEmail: null, accountantPhone: "+972553055098" };
-    const result = await deliverMonthlyReport(bot, "2026-10");
-    expect(result).toMatchObject({ delivered: true, to: "972553055098", filesSent: 2 });
-    expect(bridge.sent.map((s) => s.fileName)).toEqual(["meta.pdf", "google.pdf"]);
-  });
-
-  it("sends the expenses bot nothing, and records nothing, when no receipt file is stored", async () => {
-    const { deliverMonthlyReport } = await import("../../server/services/monthly-delivery");
-    const bot = { ...BIZ, accountantEmail: null, accountantPhone: "+972553055098" };
-    expect((await deliverMonthlyReport(bot, "2026-10")).delivered).toBe(false);
-    expect(bridge.sent).toHaveLength(0);
-    expect(queries.some((q) => q.sql.includes("INSERT INTO monthly_summaries"))).toBe(false);
-  });
-
   it("records the delivery and names the file when a later file fails, so a retry does not send everything twice", async () => {
     storedFiles = [{ filename: "meta.pdf", content: Buffer.from("%PDF meta") }];
     bridge.failOn = "meta.pdf";

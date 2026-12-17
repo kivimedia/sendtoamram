@@ -2,7 +2,10 @@ import { pool } from "../db";
 import { generateMonthlyReport } from "./pdf";
 import { env } from "../config";
 import { storedFilesForPeriod } from "./ad-invoices";
+import { expenseBotNumber, toWhatsAppNumber } from "./expense-bots";
 import { formatTotals, shekelCents, totalsByCurrency } from "./money";
+
+export { toWhatsAppNumber };
 
 export interface DeliveryCandidate {
   businessId: string;
@@ -29,19 +32,6 @@ export function pickDeliveryChannel(contact: {
   return null;
 }
 
-/**
- * A phone as typed in settings ("050-123-4567", "+972 50 123 4567", "00972...")
- * turned into the digits WhatsApp wants ("972501234567"). Israeli local numbers
- * (leading 0) get the 972 prefix. Returns null when it cannot be a phone number.
- */
-export function toWhatsAppNumber(phone: string): string | null {
-  let digits = phone.replace(/\D/g, "");
-  if (digits.startsWith("00")) digits = digits.slice(2);
-  else if (digits.startsWith("0")) digits = `972${digits.slice(1)}`;
-  if (digits.length < 10 || digits.length > 15) return null;
-  return digits;
-}
-
 export function lastMonthKey(now = new Date()): string {
   const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
   return `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}`;
@@ -50,13 +40,6 @@ export function lastMonthKey(now = new Date()): string {
 export function whatsappCaption(businessName: string, monthKey: string, count: number, totals: string): string {
   return `דוח חודשי של ${businessName} לחודש ${monthKey}: ${count} מסמכים, סך הכל ${totals}. נשלח אוטומטית מ-SendToAmram.`;
 }
-
-/**
- * Bots that book every file they receive as an expense. They get the receipts only: the
- * summary PDF would be booked as one more expense, on top of the receipts it adds up.
- * 055-305-5098 = SUMIT's expenses bot (help.sumit.co.il, article 5762285).
- */
-const EXPENSE_BOTS = new Set(["972553055098"]);
 
 export interface DeliveryResult {
   delivered: boolean;
@@ -80,6 +63,16 @@ export async function deliverMonthlyReport(
 ): Promise<DeliveryResult> {
   const channel = pickDeliveryChannel({ email: biz.accountantEmail, phone: biz.accountantPhone });
   if (!channel) return { delivered: false, reason: "no email or phone for the accountant" };
+
+  // An expenses bot gets each invoice as it arrives, so there is no monthly report for it. Asking
+  // for a month (or for it again) only sends what never went out: a second copy is a second expense.
+  const bot = expenseBotNumber({ email: biz.accountantEmail, phone: biz.accountantPhone });
+  if (bot) {
+    const { deliverNewInvoicesToBot } = await import("./bot-delivery");
+    const { sent, messageId, reason } = await deliverNewInvoicesToBot(biz);
+    if (sent === 0) return { delivered: false, channel, to: bot, reason: reason ?? "the bot already has every invoice" };
+    return { delivered: true, channel, to: bot, documentCount: sent, messageId, filesSent: sent, failedFiles: [] };
+  }
 
   if (!options.resend) {
     const existing = await pool.query(
@@ -169,13 +162,9 @@ export async function deliverMonthlyReport(
     const report = {
       filename: fileName,
       content: pdfBuffer,
-      caption: whatsappCaption(biz.businessName, monthKey, docsResult.rows.length, totals) as string | undefined,
+      caption: whatsappCaption(biz.businessName, monthKey, docsResult.rows.length, totals),
     };
-    const receipts = stored.files.map((f) => ({ ...f, caption: undefined as string | undefined }));
-    const files = EXPENSE_BOTS.has(to) ? receipts : [report, ...receipts];
-    if (files.length === 0) {
-      return { delivered: false, channel, to, reason: `no receipt files stored for ${monthKey}` };
-    }
+    const files = [report, ...stored.files.map((f) => ({ ...f, caption: undefined as string | undefined }))];
     for (const file of files) {
       try {
         const sent = await bridgeSendDocument(biz.businessId, to, file.content, file.filename, file.caption);

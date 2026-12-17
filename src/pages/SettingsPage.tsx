@@ -19,6 +19,7 @@ import {
 } from "@/lib/api";
 import { getActiveBusinessId, setActiveBusinessId } from "@/lib/session";
 import { useToast } from "@/hooks/use-toast";
+import { expenseBotNumber } from "../../server/services/expense-bots";
 
 type SettingsTab = "account" | "inboxes" | "accountant" | "notifications" | "integrations" | "billing";
 
@@ -252,6 +253,7 @@ const SettingsPage = () => {
   }
 
   const data = settingsQuery.data;
+  const expenseBot = expenseBotNumber(accountantForm);
 
   return (
     <div className="min-h-screen bg-background">
@@ -372,9 +374,9 @@ const SettingsPage = () => {
                         </Field>
                       </div>
                       <div className="flex items-center gap-4 mt-4">
-                        <Field label="יום שליחה חודשי">
+                        {!expenseBot && <Field label="יום שליחה חודשי">
                           <Input type="number" min={1} max={28} value={accountantForm.monthlyDeliveryDay} onChange={(event) => setAccountantForm((prev) => ({ ...prev, monthlyDeliveryDay: Number(event.target.value) || 3 }))} className="h-11 w-28" />
-                        </Field>
+                        </Field>}
                         <div className="mt-6 flex items-center gap-2">
                           <Switch checked={accountantForm.autoMonthlyDelivery} onCheckedChange={(checked) => setAccountantForm((prev) => ({ ...prev, autoMonthlyDelivery: checked }))} />
                           <span className="text-sm text-foreground">שליחה אוטומטית</span>
@@ -383,6 +385,11 @@ const SettingsPage = () => {
                           {saveAccountantMutation.isPending ? "שומר..." : "שמור שינויים"}
                         </Button>
                       </div>
+                      {expenseBot && (
+                        <p className="mt-4 text-sm text-foreground">
+                          המספר הזה הוא בוט ההוצאות של SUMIT. כל חשבונית פרסום חדשה (Google Ads, Meta) נשלחת אליו פעם אחת, כשהיא מגיעה, בין 8:00 ל-21:00.
+                        </p>
+                      )}
                     </SettingsCard>
                   </div>
                 )}

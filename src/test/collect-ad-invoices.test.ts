@@ -69,3 +69,21 @@ describe("shimValue", () => {
     expect(() => c.shimValue({ error: "MCP error -32001: Request timed out" })).toThrow(/timed out/);
   });
 });
+
+describe("passOnToBots", () => {
+  const answer = (body: unknown, status = 200) => async (url: string, init: { headers: Record<string, string> }) => {
+    expect(url).toBe("https://app.example/api/cron/bot-delivery");
+    expect(init.headers.authorization).toBe("Bearer s3");
+    return new Response(JSON.stringify(body), { status });
+  };
+
+  it("reports what was sent and every problem, so a stuck invoice reaches the failure mail", async () => {
+    const r = await c.passOnToBots("https://app.example", "s3", answer({ ok: true, sent: 1, waitingForReview: 2, problems: ["stuck"] }));
+    expect(r.sent).toBe(1);
+    expect(r.problems).toEqual(["stuck", expect.stringContaining("2 invoice(s)")]);
+  });
+
+  it("fails loudly when the app refuses", async () => {
+    await expect(c.passOnToBots("https://app.example", "s3", answer({}, 500))).rejects.toThrow("500");
+  });
+});

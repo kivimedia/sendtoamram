@@ -471,7 +471,7 @@ const DashboardPage = () => {
                     <div>
                       <span className="font-medium text-foreground">{alert.vendorName}</span>
                       <span className="text-muted-foreground text-sm mr-2">
-                        · {alert.expectedMonth} · ~{alert.avgAmountCents > 0 ? `₪${(alert.avgAmountCents / 100).toLocaleString("he-IL")}` : ""}
+                        · {alert.expectedMonth}{alert.avgAmountCents > 0 ? ` · ~${formatAmount(alert.avgAmountCents, alert.currency)}` : ""}
                       </span>
                     </div>
                     <Button
@@ -489,7 +489,7 @@ const DashboardPage = () => {
           )}
 
           <div className="grid lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2">
+            <div className="min-w-0 lg:col-span-2">
               <div className="bg-card rounded-xl shadow-card border border-border">
                 <div className="p-4 border-b border-border">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -507,7 +507,7 @@ const DashboardPage = () => {
                       ))}
                     </div>
                     <div className="flex gap-2">
-                      <div className="relative flex-1 sm:w-48">
+                      <div className="relative flex-1 min-w-0 sm:w-48">
                         <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                         <Input
                           placeholder="חפש חשבוניות..."
@@ -536,14 +536,17 @@ const DashboardPage = () => {
                       const status = statusConfig[doc.status];
                       const sourceIcon = doc.source === "whatsapp" ? sourceIcons.whatsapp : sourceIcons[doc.provider] ?? "📄";
                       return (
-                        <div key={doc.id} className="flex items-center gap-4 p-4 hover:bg-secondary/30 transition-colors">
+                        <div key={doc.id} className="flex items-center gap-2 sm:gap-4 p-4 hover:bg-secondary/30 transition-colors">
                           <span className="text-lg">{sourceIcon}</span>
                           <div className="flex-1 min-w-0">
                             <p className="font-medium text-foreground truncate">{doc.vendor}</p>
                             <p className="text-xs text-muted-foreground">{formatDate(doc.issuedAt)} · {doc.category}</p>
+                            <span className={`mt-1 inline-block px-2 py-0.5 rounded-md text-xs font-medium sm:hidden ${status.className}`}>
+                              {status.label}
+                            </span>
                           </div>
                           <span className="font-display font-semibold text-foreground">{formatAmount(doc.amountCents, doc.currency)}</span>
-                          <span className={`px-2 py-1 rounded-md text-xs font-medium ${status.className}`}>
+                          <span className={`hidden sm:inline px-2 py-1 rounded-md text-xs font-medium ${status.className}`}>
                             {status.label}
                           </span>
                           <Button

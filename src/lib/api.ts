@@ -465,6 +465,7 @@ export interface MissingReceiptAlert {
   status: string;
   vendorName: string;
   avgAmountCents: number;
+  currency?: string | null;
   createdAt: string;
 }
 

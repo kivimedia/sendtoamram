@@ -318,6 +318,17 @@ async function collectMeta(b, cfg, client, month) {
   return results;
 }
 
+/** Tells the app to pass new invoices on to an expenses bot now; its own schedule is the retry. */
+export async function passOnToBots(apiBase, secret, fetchFn = fetch) {
+  const res = await fetchFn(`${apiBase}/api/cron/bot-delivery`, {
+    method: "POST", headers: { authorization: `Bearer ${secret}` },
+  });
+  if (!res.ok) throw new Error(`bot delivery answered ${res.status}`);
+  const { sent = 0, waitingForReview = 0, problems = [] } = await res.json();
+  if (waitingForReview > 0) problems.push(`${waitingForReview} invoice(s) wait for someone to confirm the amount in the app`);
+  return { sent, problems };
+}
+
 async function main() {
   const cfg = JSON.parse(readFileSync(arg("config") ?? "", "utf8"));
   const month = arg("month") ?? previousMonth();
@@ -361,6 +372,13 @@ async function main() {
           } catch (e) { failed++; log({ client: client.name, platform, status: "error", externalRef: f.doc.externalRef, note: e.message }); }
         }
       }
+    }
+    if (!dry) {
+      try {
+        const { sent, problems } = await passOnToBots(cfg.apiBase, secret);
+        log({ platform: "expenses-bot", status: "sent", count: sent });
+        for (const note of problems) { failed++; log({ platform: "expenses-bot", status: "error", note }); }
+      } catch (e) { failed++; log({ platform: "expenses-bot", status: "error", note: e.message }); }
     }
   } catch (e) {
     failed++;

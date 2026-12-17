@@ -43,6 +43,12 @@ export async function registerHealthRoutes(app: FastifyInstance): Promise<void> 
     return checkAndRunMonthlyDeliveries();
   });
 
+  // Every 10 minutes, and right after the ad invoice collector stored something.
+  registerCron(app, "/cron/bot-delivery", "Bot delivery", async () => {
+    const { deliverNewInvoicesToBots } = await import("../services/bot-delivery");
+    return deliverNewInvoicesToBots();
+  });
+
   registerCron(app, "/cron/gmail-sync", "Gmail sync", async () => {
     const { syncAllGmailInboxes } = await import("../services/gmail-sync");
     return syncAllGmailInboxes();

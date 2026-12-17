@@ -1619,9 +1619,20 @@ export class AppStorePg {
               a.resolved_at AS "resolvedAt",
               a.created_at AS "createdAt",
               vp.vendor_name AS "vendorName",
-              vp.avg_amount_cents AS "avgAmountCents"
+              COALESCE(usual.cents, 0) AS "avgAmountCents",
+              usual.currency
        FROM missing_receipt_alerts a
        JOIN vendor_patterns vp ON vp.id = a.vendor_pattern_id
+       -- The stored average mixes currencies and counts unread amounts as 0.
+       LEFT JOIN LATERAL (
+         SELECT d.currency, AVG(d.amount_cents)::int AS cents
+           FROM documents d
+          WHERE d.business_id = a.business_id AND d.vendor_name = vp.vendor_name
+            AND d.amount_cents > 0 AND d.issued_at > now() - interval '12 months'
+          GROUP BY d.currency
+          ORDER BY COUNT(*) DESC, MAX(d.issued_at) DESC
+          LIMIT 1
+       ) usual ON true
        WHERE a.business_id = $1 ${statusFilter}
        ORDER BY a.created_at DESC`,
       params,
