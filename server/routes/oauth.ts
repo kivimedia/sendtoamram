@@ -48,7 +48,7 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
   app.get("/oauth/:provider/start", async (request) => {
     const { provider } = providerSchema.parse(request.params);
     const { businessId } = startQuerySchema.parse(request.query);
-    store.getOnboardingState(businessId);
+    await store.getOnboardingState(businessId);
 
     if (!isOAuthConfigured(provider, env)) {
       throw new Error(`${provider} OAuth is not configured on the server`);
@@ -96,7 +96,7 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
     try {
       const tokens = await exchangeOAuthCode(provider, query.code, env);
       const profile = await fetchOAuthProfile(provider, tokens.accessToken, env);
-      store.upsertOAuthInbox({
+      await store.upsertOAuthInbox({
         businessId: state.businessId,
         provider,
         email: profile.email,
