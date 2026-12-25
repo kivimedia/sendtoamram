@@ -417,7 +417,15 @@ const OnboardingPage = () => {
               {/* Connected inboxes */}
               {connectedInboxes.length > 0 && (
                 <div className="space-y-2 mb-4">
-                  {connectedInboxes.map((inbox) => (
+                  {connectedInboxes.map((inbox) => inbox.status === "failed" ? (
+                    <div
+                      key={inbox.id}
+                      className="flex items-center gap-3 p-3 rounded-xl border border-warning bg-warning/10"
+                    >
+                      <span className="text-sm font-medium text-foreground flex-1 text-right">{inbox.email}</span>
+                      <span className="text-xs text-foreground">צריך להתחבר שוב</span>
+                    </div>
+                  ) : (
                     <div
                       key={inbox.id}
                       className="flex items-center gap-3 p-3 rounded-xl border border-success bg-success/5"

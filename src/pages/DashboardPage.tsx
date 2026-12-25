@@ -351,9 +351,9 @@ const DashboardPage = () => {
         {
           label: "תיבות מחוברות",
           value: summary.totals.connectedInboxes.toString(),
-          change: "סנכרון פעיל",
+          change: summary.totals.connectedInboxes > 0 ? "סנכרון פעיל" : "אין סנכרון",
           icon: Mail,
-          trend: "up",
+          trend: summary.totals.connectedInboxes > 0 ? "up" : "neutral",
         },
       ]
     : [];

@@ -1214,6 +1214,17 @@ export class AppStore {
     this.save();
   }
 
+  markSignInRefused(oauthConnectionId: string, refreshToken: string | null) {
+    const oauth = this.data.oauthConnections.find((e) => e.id === oauthConnectionId);
+    if (!oauth || (oauth.refreshToken ?? null) !== refreshToken) return;
+    for (const inbox of this.data.inboxConnections) {
+      if (inbox.oauthConnectionId !== oauthConnectionId || inbox.status !== "CONNECTED") continue;
+      inbox.status = "FAILED";
+      inbox.updatedAt = nowIso();
+    }
+    this.save();
+  }
+
   getGmailInboxes(businessId: string) {
     return this.data.inboxConnections.filter(
       (e) => e.businessId === businessId && e.provider === "GMAIL" && e.status === "CONNECTED"

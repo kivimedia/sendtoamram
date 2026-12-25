@@ -1043,6 +1043,21 @@ export class AppStorePg {
     );
   }
 
+  /**
+   * The provider refused this sign-in: its mailboxes stop showing as connected until the
+   * owner signs in again. Only while the refused token is still the stored one, so a sign-in
+   * saved in the meantime is never marked as refused.
+   */
+  async markSignInRefused(oauthConnectionId: string, refreshToken: string | null) {
+    await this.query(
+      `UPDATE inbox_connections SET status = 'FAILED', updated_at = now()
+       WHERE oauth_connection_id = $1 AND status = 'CONNECTED'
+         AND EXISTS (SELECT 1 FROM oauth_connections
+                     WHERE id = $1 AND refresh_token IS NOT DISTINCT FROM $2)`,
+      [oauthConnectionId, refreshToken],
+    );
+  }
+
   async getGmailInboxes(businessId: string) {
     return this.query(
       `SELECT id, business_id AS "businessId", provider, email, status,

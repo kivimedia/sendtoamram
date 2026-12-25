@@ -40,6 +40,11 @@ const providerLabel: Record<string, string> = {
   icloud: "iCloud",
 };
 
+const inboxStatusLabel: Record<string, string> = {
+  connected: "מחובר",
+  failed: "צריך להתחבר שוב",
+};
+
 const whatsAppStatusLabel: Record<string, string> = {
   idle: "לא מחובר",
   pending: "לא מחובר",
@@ -323,7 +328,7 @@ const SettingsPage = () => {
                     <SettingsCard
                       title="חשבונות מייל מחוברים"
                       action={
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                           <Button variant="outline" size="sm" onClick={() => startOAuth("gmail")}>Gmail OAuth</Button>
                           <Button variant="outline" size="sm" onClick={() => startOAuth("outlook")}>Outlook OAuth</Button>
                           <Button variant="coral" size="sm" onClick={() => connectImapMutation.mutate()}><Plus className="w-4 h-4" /> הוסף IMAP</Button>
@@ -332,22 +337,36 @@ const SettingsPage = () => {
                     >
                       <div className="space-y-3">
                         {data.inboxes.map((inbox) => (
-                          <div key={inbox.id} className="flex items-center gap-4 p-4 bg-secondary/50 rounded-xl">
-                            <div className="w-10 h-10 rounded-lg bg-card flex items-center justify-center border border-border">
-                              <Mail className="w-5 h-5 text-coral" />
+                          <div key={inbox.id} className="p-4 bg-secondary/50 rounded-xl">
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                              <div className="w-10 h-10 rounded-lg bg-card flex items-center justify-center border border-border">
+                                <Mail className="w-5 h-5 text-coral" />
+                              </div>
+                              <div className="flex-1 min-w-[10rem]">
+                                <p className="font-medium text-foreground break-words">{inbox.email}</p>
+                                <p className="text-xs text-muted-foreground">
+                                  {providerLabel[inbox.provider] ?? inbox.provider} · {inbox.authMethod ?? "manual"} · {inbox.invoicesFound ?? 0} חשבוניות
+                                </p>
+                              </div>
+                              <span className={`px-2 py-1 rounded-md text-xs font-medium ${inbox.status === "connected" ? "bg-success/10 text-success" : "bg-warning text-warning-foreground"}`}>
+                                {inboxStatusLabel[inbox.status] ?? inbox.status}
+                              </span>
+                              <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={() => disconnectInboxMutation.mutate(inbox.id)} disabled={disconnectInboxMutation.isPending}>
+                                <Trash2 className="w-4 h-4" />
+                              </Button>
                             </div>
-                            <div className="flex-1 min-w-0">
-                              <p className="font-medium text-foreground">{inbox.email}</p>
-                              <p className="text-xs text-muted-foreground">
-                                {providerLabel[inbox.provider] ?? inbox.provider} · {inbox.authMethod ?? "manual"} · {inbox.invoicesFound ?? 0} חשבוניות
-                              </p>
-                            </div>
-                            <span className={`px-2 py-1 rounded-md text-xs font-medium ${inbox.status === "connected" ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}>
-                              {inbox.status === "connected" ? "מחובר" : inbox.status}
-                            </span>
-                            <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={() => disconnectInboxMutation.mutate(inbox.id)} disabled={disconnectInboxMutation.isPending}>
-                              <Trash2 className="w-4 h-4" />
-                            </Button>
+                            {inbox.status === "failed" && (
+                              <div className="mt-3 pt-3 border-t border-border flex flex-col sm:flex-row sm:items-center gap-3">
+                                <p className="text-sm text-foreground flex-1">
+                                  החיבור ל-{providerLabel[inbox.provider] ?? inbox.provider} כבר לא תקף, ולכן חשבוניות חדשות לא נאספות מהתיבה הזו.
+                                  {inbox.lastSyncAt && ` סנכרון אחרון: ${new Date(inbox.lastSyncAt).toLocaleDateString("he-IL")}.`}
+                                  {" "}יש להתחבר שוב ולבחור באותה כתובת.
+                                </p>
+                                {(inbox.provider === "gmail" || inbox.provider === "outlook") && (
+                                  <Button variant="coral" size="sm" onClick={() => startOAuth(inbox.provider as "gmail" | "outlook")}>התחברות מחדש</Button>
+                                )}
+                              </div>
+                            )}
                           </div>
                         ))}
                         {data.inboxes.length === 0 && <p className="text-sm text-muted-foreground">עדיין לא חוברו תיבות דואר.</p>}
@@ -465,7 +484,7 @@ const SettingsPage = () => {
 
 const SettingsCard = ({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) => (
   <div className="bg-card rounded-xl shadow-card border border-border p-6">
-    <div className="flex items-center justify-between mb-4">
+    <div className="flex flex-wrap gap-3 items-center justify-between mb-4">
       <h2 className="font-display font-semibold text-lg text-foreground">{title}</h2>
       {action}
     </div>

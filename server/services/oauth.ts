@@ -223,6 +223,19 @@ export async function fetchOAuthProfile(
 
 // ─── token refresh ───
 
+/** The stored sign-in no longer works and only the mailbox owner can fix it, by signing in again. */
+export class SignInRefusedError extends Error {}
+
+// "invalid_grant" is the provider saying this sign-in was revoked or expired. Anything else
+// (network, 5xx, our own client id or secret) is not the owner's to fix.
+function isRefusedGrant(body: string): boolean {
+  try {
+    return JSON.parse(body)?.error === "invalid_grant";
+  } catch {
+    return false;
+  }
+}
+
 export async function refreshAccessToken(
   provider: OAuthProvider,
   refreshToken: string,
@@ -246,7 +259,8 @@ export async function refreshAccessToken(
   });
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(`${provider} token refresh failed: ${text}`);
+    const message = `${provider} token refresh failed: ${text}`;
+    throw isRefusedGrant(text) ? new SignInRefusedError(message) : new Error(message);
   }
 
   const payload = await response.json() as {
@@ -276,6 +290,7 @@ export async function getValidAccessToken(
   },
   storeInstance: {
     updateOAuthTokens: (id: string, tokens: { accessToken: string; refreshToken: string | null; expiresAt: string | null }) => any;
+    markSignInRefused: (id: string, refreshToken: string | null) => any;
   },
   appEnv: AppEnv,
 ): Promise<string> {
@@ -286,15 +301,22 @@ export async function getValidAccessToken(
     }
   }
 
-  if (!oauthConnection.refreshToken) {
-    throw new Error("Token expired and no refresh token available");
+  let refreshed: OAuthTokenResult;
+  try {
+    if (!oauthConnection.refreshToken) {
+      throw new SignInRefusedError("Token expired and no refresh token available");
+    }
+    refreshed = await refreshAccessToken(oauthConnection.provider, oauthConnection.refreshToken, appEnv);
+  } catch (error) {
+    if (error instanceof SignInRefusedError) {
+      try {
+        await storeInstance.markSignInRefused(oauthConnection.id, oauthConnection.refreshToken);
+      } catch (markError) {
+        console.error(`[oauth] Could not save that sign-in ${oauthConnection.id} was refused:`, markError);
+      }
+    }
+    throw error;
   }
-
-  const refreshed = await refreshAccessToken(
-    oauthConnection.provider,
-    oauthConnection.refreshToken,
-    appEnv,
-  );
 
   await storeInstance.updateOAuthTokens(oauthConnection.id, {
     accessToken: refreshed.accessToken,
