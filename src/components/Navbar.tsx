@@ -34,8 +34,8 @@ const Navbar = () => {
         )}
 
         <div className="hidden md:flex items-center gap-3">
-          <Link to="/dashboard">
-            <Button variant="ghost" size="sm">דשבורד</Button>
+          <Link to={isLanding ? "/signin" : "/dashboard"}>
+            <Button variant="ghost" size="sm">{isLanding ? "כניסה" : "דשבורד"}</Button>
           </Link>
           <Link to="/onboarding">
             <Button variant="coral" size="sm">התחל בחינם</Button>
@@ -61,8 +61,8 @@ const Navbar = () => {
                 <a href="#pricing" onClick={() => setMobileOpen(false)}><Button variant="nav" className="w-full justify-start">תמחור</Button></a>
               </>
             )}
-            <Link to="/dashboard" onClick={() => setMobileOpen(false)}>
-              <Button variant="ghost" className="w-full justify-start">דשבורד</Button>
+            <Link to={isLanding ? "/signin" : "/dashboard"} onClick={() => setMobileOpen(false)}>
+              <Button variant="ghost" className="w-full justify-start">{isLanding ? "כניסה" : "דשבורד"}</Button>
             </Link>
             <Link to="/onboarding" onClick={() => setMobileOpen(false)}>
               <Button variant="coral" className="w-full">התחל בחינם</Button>

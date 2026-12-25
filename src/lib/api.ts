@@ -1,3 +1,5 @@
+import { rememberReturnPath } from "./session";
+
 export type InboxProvider = "gmail" | "outlook" | "imap" | "yahoo" | "icloud";
 export type OAuthProvider = "gmail" | "outlook";
 export type DocumentStatus = "sent" | "pending" | "review" | "ignored";
@@ -162,7 +164,13 @@ export interface WhatsAppSessionResponse {
   updatedAt: string | null;
 }
 
-async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+/** Not signed in, or signed in to another account: the sign-in page is the only way forward. */
+function goToSignIn(): void {
+  rememberReturnPath(window.location.pathname);
+  window.location.assign("/signin");
+}
+
+export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, {
     headers: {
       "Content-Type": "application/json",
@@ -171,6 +179,9 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
 
+  if (response.status === 403 || (response.status === 401 && !path.startsWith("/owner/"))) {
+    goToSignIn();
+  }
   if (!response.ok) {
     const fallbackMessage = `Request failed with status ${response.status}`;
     let message = fallbackMessage;

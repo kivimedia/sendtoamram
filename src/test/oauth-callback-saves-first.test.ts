@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { ownerCookie } from "./stubs/owner-cookie";
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 
@@ -35,7 +36,7 @@ beforeEach(() => {
 });
 
 const callback = async () => {
-  const res = await app.inject({ method: "GET", url: "/api/oauth/gmail/callback?code=c&state=s" });
+  const res = await app.inject({ method: "GET", url: "/api/oauth/gmail/callback?code=c&state=s", headers: await ownerCookie(BIZ) });
   return new URL(String(res.headers.location)).searchParams;
 };
 
@@ -66,7 +67,7 @@ describe("Google callback", () => {
     const missing = Promise.reject(new Error("Business not found"));
     missing.catch(() => undefined);
     store.getOnboardingState.mockReturnValue(missing);
-    const res = await app.inject({ method: "GET", url: `/api/oauth/gmail/start?businessId=${BIZ}` });
+    const res = await app.inject({ method: "GET", url: `/api/oauth/gmail/start?businessId=${BIZ}`, headers: await ownerCookie(BIZ) });
     expect(res.statusCode).toBeGreaterThanOrEqual(400);
   });
 });

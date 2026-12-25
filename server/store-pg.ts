@@ -203,60 +203,22 @@ export class AppStorePg {
         [userId, email, payload.fullName ?? null],
       );
       user = await this.queryOne(`SELECT * FROM users WHERE id = $1`, [userId]);
-    } else if (payload.fullName !== undefined) {
-      await this.query(
-        `UPDATE users SET full_name = $1, updated_at = now() WHERE id = $2`,
-        [payload.fullName || null, user.id],
-      );
-      user = await this.queryOne(`SELECT * FROM users WHERE id = $1`, [user.id]);
-    }
-
-    let member = await this.queryOne(
-      `SELECT * FROM business_members WHERE user_id = $1 AND role = 'OWNER' LIMIT 1`,
-      [user.id],
-    );
-
-    let business: any;
-    if (!member) {
-      const businessId = randomUUID();
-      await this.query(
-        `INSERT INTO businesses (id, name, accountant_display_name) VALUES ($1, $2, $3)`,
-        [businessId, payload.businessName?.trim() || "עסק חדש", accountantName],
-      );
-      business = await this.getBusinessOrThrow(businessId);
-
-      const memberId = randomUUID();
-      await this.query(
-        `INSERT INTO business_members (id, business_id, user_id, role) VALUES ($1, $2, $3, 'OWNER')`,
-        [memberId, businessId, user.id],
-      );
-      await this.ensureAccountantContact(businessId, accountantName, accountantEmail);
     } else {
-      business = await this.getBusinessOrThrow(member.business_id);
-      if (payload.businessName?.trim()) {
-        await this.query(
-          `UPDATE businesses SET name = $1, updated_at = now() WHERE id = $2`,
-          [payload.businessName.trim(), business.id],
-        );
-      }
-      if (payload.accountantName?.trim()) {
-        await this.query(
-          `UPDATE businesses SET accountant_display_name = $1, updated_at = now() WHERE id = $2`,
-          [accountantName, business.id],
-        );
-        await this.query(
-          `UPDATE accountant_contacts SET name = $1, updated_at = now() WHERE business_id = $2`,
-          [accountantName, business.id],
-        );
-      }
-      if (accountantEmail) {
-        await this.query(
-          `UPDATE accountant_contacts SET email = $1, updated_at = now() WHERE business_id = $2`,
-          [accountantEmail, business.id],
-        );
-      }
-      business = await this.getBusinessOrThrow(business.id);
+      // Knowing an email opens nothing and changes nothing: its owner signs in instead.
+      throw new Error("Email is already in use");
     }
+
+    const businessId = randomUUID();
+    await this.query(
+      `INSERT INTO businesses (id, name, accountant_display_name) VALUES ($1, $2, $3)`,
+      [businessId, payload.businessName?.trim() || "עסק חדש", accountantName],
+    );
+    const business = await this.getBusinessOrThrow(businessId);
+    await this.query(
+      `INSERT INTO business_members (id, business_id, user_id, role) VALUES ($1, $2, $3, 'OWNER')`,
+      [randomUUID(), businessId, user.id],
+    );
+    await this.ensureAccountantContact(businessId, accountantName, accountantEmail);
 
     return {
       user: {
@@ -291,6 +253,37 @@ export class AppStorePg {
       whatsapp: await this.serializeWhatsAppIntegration(businessId),
       nextStep: "connect_inbox",
     };
+  }
+
+  // ─── sign-in ───
+
+  /**
+   * The accounts this proven address opens: the owner's own email, or the first mailbox they
+   * connected through Google or Outlook (most owners never typed an email). A mailbox added later
+   * may belong to a partner or an employee, and one typed by hand proves nothing.
+   */
+  async findBusinessesForSignIn(address: string): Promise<Array<{ id: string; name: string }>> {
+    const email = normalizeEmail(address);
+    if (email.endsWith("@sendtoamram.co.il")) return [];
+    return this.query(
+      `SELECT b.id, b.name FROM businesses b
+       WHERE EXISTS (
+           SELECT 1 FROM business_members m JOIN users u ON u.id = m.user_id
+           WHERE m.business_id = b.id AND m.role = 'OWNER' AND LOWER(u.email) = $1)
+         OR $1 = (
+           SELECT LOWER(ic.email) FROM inbox_connections ic
+           WHERE ic.business_id = b.id AND ic.auth_method = 'OAUTH'
+           ORDER BY ic.created_at, ic.id LIMIT 1)
+       ORDER BY (SELECT COUNT(*) FROM documents d WHERE d.business_id = b.id) DESC, b.created_at
+       LIMIT 20`,
+      [email],
+    );
+  }
+
+  async getBusinessNames(ids: string[]): Promise<Array<{ id: string; name: string }>> {
+    if (ids.length === 0) return [];
+    const rows = await this.query(`SELECT id, name FROM businesses WHERE id::text = ANY($1)`, [ids]);
+    return ids.flatMap((id) => rows.filter((row: any) => row.id === id));
   }
 
   // ─── inbox ───
@@ -902,8 +895,11 @@ export class AppStorePg {
     if (payload.email && normalizeEmail(payload.email) !== owner.email) {
       const email = normalizeEmail(payload.email);
       const dup = await this.queryOne(
-        `SELECT id FROM users WHERE email = $1 AND id != $2`,
-        [email, owner.id],
+        `SELECT 1 AS taken FROM users WHERE email = $1 AND id != $2
+         UNION ALL
+         SELECT 1 FROM inbox_connections WHERE LOWER(email) = $1 AND auth_method = 'OAUTH' AND business_id != $3
+         LIMIT 1`,
+        [email, owner.id, payload.businessId],
       );
       if (dup) throw new Error("Email is already in use");
       await this.query(`UPDATE users SET email = $1 WHERE id = $2`, [email, owner.id]);
@@ -1656,12 +1652,12 @@ export class AppStorePg {
     );
   }
 
-  async updateAlertStatus(alertId: string, status: string): Promise<void> {
+  async updateAlertStatus(alertId: string, status: string, businessId?: string): Promise<void> {
     const extra = status === "notified" ? ", notified_at = now()" :
                   status === "resolved" ? ", resolved_at = now()" : "";
     await this.query(
-      `UPDATE missing_receipt_alerts SET status = $1${extra} WHERE id = $2`,
-      [status, alertId],
+      `UPDATE missing_receipt_alerts SET status = $1${extra} WHERE id = $2 AND ($3::text IS NULL OR business_id::text = $3)`,
+      [status, alertId, businessId ?? null],
     );
   }
 

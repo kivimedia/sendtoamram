@@ -7,6 +7,7 @@ import LandingPage from "./pages/LandingPage";
 import OnboardingPage from "./pages/OnboardingPage";
 import DashboardPage from "./pages/DashboardPage";
 import SettingsPage from "./pages/SettingsPage";
+import SignInPage from "./pages/SignInPage";
 import AccountantLoginPage from "./pages/accountant/AccountantLoginPage";
 import AccountantVerifyPage from "./pages/accountant/AccountantVerifyPage";
 import AccountantDashboardPage from "./pages/accountant/AccountantDashboardPage";
@@ -26,6 +27,7 @@ const App = () => (
           <Route path="/onboarding" element={<OnboardingPage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/signin" element={<SignInPage />} />
           <Route path="/accountant" element={<AccountantLoginPage />} />
           <Route path="/accountant/verify" element={<AccountantVerifyPage />} />
           <Route path="/accountant/dashboard" element={<AccountantDashboardPage />} />

@@ -43,6 +43,16 @@ Without `DATABASE_URL`, the app uses an in-memory JSON store (no deep scan, no c
 
 ## API Endpoints
 
+Every route needs a signed-in owner of the account it names, unless `server/services/owner-auth.ts`
+lists it as open. A new route is locked by default (`src/test/owner-access.test.ts`).
+
+### Owner sign-in
+- `GET  /api/owner/session` - the accounts this browser is signed in to
+- `GET  /api/owner/auth/google/start` - sign in with Google (identity only, no mailbox access)
+- `POST /api/owner/auth/send-link` - email a 15 minute sign-in link
+- `POST /api/owner/auth/verify` - open that link
+- `POST /api/owner/auth/logout`
+
 ### Onboarding
 - `POST /api/onboarding/start` — create business + user
 - `GET  /api/onboarding/state/:businessId` — get onboarding progress

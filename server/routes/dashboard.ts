@@ -203,7 +203,7 @@ export async function registerDashboardRoutes(app: FastifyInstance): Promise<voi
   app.patch("/dashboard/:businessId/alerts/:alertId/dismiss", async (request) => {
     const { businessId } = businessParamsSchema.parse(request.params);
     const { alertId } = z.object({ alertId: z.string().min(1) }).parse(request.params);
-    await store.updateAlertStatus(alertId, "dismissed");
+    await store.updateAlertStatus(alertId, "dismissed", businessId);
     return { ok: true };
   });
 

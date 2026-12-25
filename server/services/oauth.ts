@@ -8,6 +8,8 @@ interface OAuthStatePayload {
   provider: OAuthProvider;
   nonce: string;
   issuedAt: number;
+  /** Set only when Google is proving who the visitor is, not connecting a mailbox. */
+  signIn?: boolean;
 }
 
 interface OAuthTokenResult {
@@ -20,6 +22,8 @@ interface OAuthTokenResult {
 
 interface OAuthProfileResult {
   email: string;
+  /** Google vouches for the address. Never true for Outlook, where a tenant can write any address. */
+  emailVerified: boolean;
   externalAccountId: string | null;
   displayName: string | null;
 }
@@ -72,15 +76,27 @@ export function isOAuthConfigured(provider: OAuthProvider, env: AppEnv): boolean
 }
 
 export function buildOAuthState(businessId: string, provider: OAuthProvider, env: AppEnv): string {
-  const payload: OAuthStatePayload = {
-    businessId,
-    provider,
-    nonce: randomBytes(12).toString("hex"),
-    issuedAt: Date.now(),
-  };
+  return signState({ businessId, provider, nonce: randomBytes(12).toString("hex"), issuedAt: Date.now() }, env);
+}
+
+function signState(payload: OAuthStatePayload, env: AppEnv): string {
   const encodedPayload = base64UrlEncode(JSON.stringify(payload));
   const signature = createHmac("sha256", env.OAUTH_STATE_SECRET).update(encodedPayload).digest("base64url");
   return `${encodedPayload}.${signature}`;
+}
+
+/** Google sign-in only: asks who the visitor is, never for their mail. */
+export function buildGoogleSignInUrl(nonce: string, env: AppEnv): string {
+  const config = oauthConfig("gmail", env);
+  const params = new URLSearchParams({
+    client_id: config.clientId ?? "",
+    redirect_uri: `${env.API_PUBLIC_BASE_URL}/api/oauth/gmail/callback`,
+    response_type: "code",
+    scope: "openid email",
+    prompt: "select_account",
+    state: signState({ businessId: "", provider: "gmail", nonce, issuedAt: Date.now(), signIn: true }, env),
+  });
+  return `${config.authorizeUrl}?${params.toString()}`;
 }
 
 export function parseOAuthState(state: string, env: AppEnv): OAuthStatePayload | null {
@@ -198,12 +214,13 @@ export async function fetchOAuthProfile(
   }
 
   if (provider === "gmail") {
-    const payload = await response.json() as { id?: string; email?: string; name?: string };
+    const payload = await response.json() as { id?: string; email?: string; verified_email?: boolean; name?: string };
     if (!payload.email) {
       throw new Error("Gmail profile missing email");
     }
     return {
       email: payload.email,
+      emailVerified: payload.verified_email === true,
       externalAccountId: payload.id ?? null,
       displayName: payload.name ?? null,
     };
@@ -216,6 +233,7 @@ export async function fetchOAuthProfile(
   }
   return {
     email,
+    emailVerified: false,
     externalAccountId: payload.id ?? null,
     displayName: payload.displayName ?? null,
   };

@@ -70,7 +70,7 @@ const SettingsPage = () => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(link.tab);
 
   useEffect(() => {
-    // The business id opens the account, so it does not stay in the address bar.
+    // Keep the address bar clean once the link has been read.
     if (window.location.search) window.history.replaceState(null, "", "/settings");
   }, []);
 

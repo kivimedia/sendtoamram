@@ -6,12 +6,14 @@ import { registerDashboardRoutes } from "./routes/dashboard";
 import { registerHealthRoutes } from "./routes/health";
 import { registerOnboardingRoutes } from "./routes/onboarding";
 import { registerOAuthRoutes } from "./routes/oauth";
+import { registerOwnerRoutes } from "./routes/owner";
 import { registerSettingsRoutes } from "./routes/settings";
 import { registerWhatsAppRoutes } from "./routes/whatsapp";
 import { registerDeepScanRoutes } from "./routes/deep-scan";
 import { registerBillingRoutes, registerStripeWebhook } from "./routes/billing";
 import { registerAccountantRoutes } from "./routes/accountant";
 import { registerIngestRoutes } from "./routes/ingest";
+import { requireOwner } from "./services/owner-auth";
 
 export async function createServer() {
   const app = Fastify({
@@ -85,7 +87,9 @@ export async function createServer() {
   });
 
   await app.register(async (api) => {
+    api.addHook("preHandler", requireOwner);
     await registerHealthRoutes(api);
+    await registerOwnerRoutes(api);
     await registerOnboardingRoutes(api);
     await registerOAuthRoutes(api);
     await registerWhatsAppRoutes(api);
@@ -99,6 +103,7 @@ export async function createServer() {
 
   // Stripe webhook — registered at /api/webhooks/stripe (outside api prefix group for raw body)
   await app.register(async (webhookApp) => {
+    webhookApp.addHook("preHandler", requireOwner);
     await registerStripeWebhook(webhookApp);
   }, { prefix: "/api" });
 

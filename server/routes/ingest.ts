@@ -26,7 +26,6 @@ export async function registerIngestRoutes(app: FastifyInstance): Promise<void> 
     return { ok: true, ...result };
   });
 
-  // The business id is the key to everything in this app (no login), so the file follows the same rule.
   app.get("/dashboard/:businessId/documents/:documentId/file", async (request, reply) => {
     const { businessId, documentId } = documentParamsSchema.parse(request.params);
     const file = await getDocumentFile(businessId, documentId);

@@ -10,6 +10,7 @@ import {
   isOAuthConfigured,
   parseOAuthState,
 } from "../services/oauth";
+import { OAUTH_NONCE_COOKIE, readCookie, setOwnerSession, signedInAccounts } from "../services/owner-auth";
 
 const providerSchema = z.object({
   provider: z.enum(["gmail", "outlook"]),
@@ -44,6 +45,10 @@ function onboardingRedirect(params: {
   return `${env.FRONTEND_BASE_URL}/onboarding?${query.toString()}`;
 }
 
+function signInRedirect(error?: string): string {
+  return `${env.FRONTEND_BASE_URL}/signin?${error ? `error=${error}` : "done=1"}`;
+}
+
 export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
   app.get("/oauth/:provider/start", async (request) => {
     const { provider } = providerSchema.parse(request.params);
@@ -62,6 +67,26 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
   app.get("/oauth/:provider/callback", async (request, reply) => {
     const { provider } = providerSchema.parse(request.params);
     const query = callbackQuerySchema.parse(request.query);
+
+    // Google telling us who the visitor is. The nonce ties the answer to the browser that asked.
+    const visit = query.state ? parseOAuthState(query.state, env) : null;
+    if (visit?.signIn) {
+      if (query.error || !query.code) return reply.redirect(signInRedirect("cancelled"));
+      if (provider !== "gmail" || visit.nonce !== readCookie(request, OAUTH_NONCE_COOKIE)) {
+        return reply.redirect(signInRedirect("expired"));
+      }
+      try {
+        const tokens = await exchangeOAuthCode("gmail", query.code, env);
+        const profile = await fetchOAuthProfile("gmail", tokens.accessToken, env);
+        const businesses = profile.emailVerified ? await store.findBusinessesForSignIn(profile.email) : [];
+        if (businesses.length === 0) return reply.redirect(signInRedirect("no_account"));
+        setOwnerSession(reply, businesses.map((b: { id: string }) => b.id));
+        return reply.redirect(signInRedirect());
+      } catch (error) {
+        console.error("[oauth] Google sign-in failed:", error);
+        return reply.redirect(signInRedirect("failed"));
+      }
+    }
 
     if (query.error) {
       return reply.redirect(
@@ -91,6 +116,12 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
           message: "Invalid OAuth state",
         }),
       );
+    }
+
+    // Only the signed-in owner can add a mailbox to an account. Without this, a connect link made
+    // for one account and opened by somebody else would put that person's mailbox in it.
+    if (!signedInAccounts(request).includes(state.businessId)) {
+      return reply.redirect(signInRedirect("expired"));
     }
 
     try {

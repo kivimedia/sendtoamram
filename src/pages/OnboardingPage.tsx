@@ -219,7 +219,7 @@ const OnboardingPage = () => {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => navigate("/dashboard")}
+              onClick={() => navigate("/signin")}
               className="mt-2 w-full"
             >
               התחבר במקום
@@ -389,6 +389,9 @@ const OnboardingPage = () => {
                     ? "יאללה, קדימה!"
                     : "בלי שם, קדימה"}{" "}
                 <ArrowLeft className="w-4 h-4" />
+              </Button>
+              <Button variant="ghost" className="w-full h-12 mt-2" onClick={() => navigate("/signin")}>
+                כבר יש לי חשבון, כניסה
               </Button>
             </motion.div>
           )}

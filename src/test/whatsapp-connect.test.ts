@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { ownerCookie } from "./stubs/owner-cookie";
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 
@@ -64,6 +65,7 @@ describe("Connect WhatsApp", () => {
     const res = await app.inject({
       method: "POST",
       url: "/api/whatsapp/connect",
+      headers: await ownerCookie(BIZ),
       payload: { businessId: BIZ, phoneE164: "+972500000000", customerName: "Owner" },
     });
     expect(res.statusCode).toBe(200);
@@ -75,7 +77,7 @@ describe("Connect WhatsApp", () => {
   });
 
   it("disconnect reaches the sender too", async () => {
-    const res = await app.inject({ method: "DELETE", url: `/api/whatsapp/session/${BIZ}` });
+    const res = await app.inject({ method: "DELETE", url: `/api/whatsapp/session/${BIZ}`, headers: await ownerCookie(BIZ) });
     expect(res.statusCode).toBe(200);
   });
 });

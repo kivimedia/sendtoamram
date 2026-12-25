@@ -2,6 +2,8 @@ import { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { store } from "../store";
 import { syncGmailInbox } from "../services/gmail-sync";
+import { env } from "../config";
+import { setOwnerSession, signedInAccounts } from "../services/owner-auth";
 
 const startPayloadSchema = z.object({
   email: z.string().email().optional(),
@@ -27,9 +29,17 @@ const businessParamsSchema = z.object({
 });
 
 export async function registerOnboardingRoutes(app: FastifyInstance): Promise<void> {
-  app.post("/onboarding/start", async (request) => {
-    const body = startPayloadSchema.parse(request.body);
-    return store.startOnboarding(body);
+  // Always opens a NEW account, and only the browser that opened it is signed in to it.
+  // An email is taken only from our own tools (CRON_SECRET), to prepare an account for a client
+  // who then signs in with that address: from a visitor it would be an unproven claim.
+  app.post("/onboarding/start", async (request, reply) => {
+    const { email, fullName, ...body } = startPayloadSchema.parse(request.body);
+    if (env.CRON_SECRET && request.headers.authorization === `Bearer ${env.CRON_SECRET}`) {
+      return store.startOnboarding({ ...body, email, fullName });
+    }
+    const started = await store.startOnboarding(body);
+    setOwnerSession(reply, [started.business.id, ...signedInAccounts(request)]);
+    return started;
   });
 
   app.get("/onboarding/state/:businessId", async (request) => {

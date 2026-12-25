@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+// Public (this file is), so it must never sign anything on the live site.
+export const DEV_STATE_SECRET = "dev-oauth-state-secret";
+
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(3001),
@@ -8,7 +11,7 @@ const envSchema = z.object({
   FRONTEND_BASE_URL: z.string().url().default("http://localhost:8080"),
   API_PUBLIC_BASE_URL: z.string().url().default("http://localhost:3001"),
   DATABASE_URL: z.string().optional(),
-  OAUTH_STATE_SECRET: z.string().min(12).default("dev-oauth-state-secret"),
+  OAUTH_STATE_SECRET: z.string().min(12).default(DEV_STATE_SECRET),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   MICROSOFT_CLIENT_ID: z.string().optional(),

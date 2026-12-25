@@ -377,62 +377,39 @@ export class AppStore {
     // No email yet: a unique anonymous user, never a shared placeholder.
     const email = normalizeEmail(payload.email ?? `anon-${randomUUID()}@sendtoamram.co.il`);
     const accountantName = payload.accountantName?.trim() || "עמרם";
-    let user = this.data.users.find((entry) => entry.email === email);
-
-    if (!user) {
-      user = {
-        id: randomUUID(),
-        email,
-        fullName: payload.fullName ?? null,
-        phone: null,
-        preferredLanguage: "he",
-        createdAt: timestamp,
-        updatedAt: timestamp,
-      };
-      this.data.users.push(user);
-    } else if (payload.fullName !== undefined) {
-      user.fullName = payload.fullName || null;
-      user.updatedAt = timestamp;
+    if (this.data.users.some((entry) => entry.email === email)) {
+      // Knowing an email opens nothing and changes nothing: its owner signs in instead.
+      throw new Error("Email is already in use");
     }
-
-    let member = this.data.members.find((entry) => entry.userId === user.id && entry.role === "OWNER");
-    let business: Business;
-    if (!member) {
-      business = {
-        id: randomUUID(),
-        name: payload.businessName?.trim() || "עסק חדש",
-        accountantDisplayName: accountantName,
-        currency: "ILS",
-        timezone: "Asia/Jerusalem",
-        onboardingCompletedAt: null,
-        createdAt: timestamp,
-        updatedAt: timestamp,
-      };
-      this.data.businesses.push(business);
-      member = {
-        id: randomUUID(),
-        businessId: business.id,
-        userId: user.id,
-        role: "OWNER",
-        createdAt: timestamp,
-      };
-      this.data.members.push(member);
-      this.ensureAccountantContact(business.id, accountantName);
-    } else {
-      business = this.getBusinessOrThrow(member.businessId);
-      if (payload.businessName?.trim()) {
-        business.name = payload.businessName.trim();
-      }
-      if (payload.accountantName?.trim()) {
-        business.accountantDisplayName = accountantName;
-      }
-      business.updatedAt = timestamp;
-      const accountant = this.ensureAccountantContact(business.id, business.accountantDisplayName);
-      if (payload.accountantName?.trim()) {
-        accountant.name = accountantName;
-        accountant.updatedAt = timestamp;
-      }
-    }
+    const user: User = {
+      id: randomUUID(),
+      email,
+      fullName: payload.fullName ?? null,
+      phone: null,
+      preferredLanguage: "he",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    const business: Business = {
+      id: randomUUID(),
+      name: payload.businessName?.trim() || "עסק חדש",
+      accountantDisplayName: accountantName,
+      currency: "ILS",
+      timezone: "Asia/Jerusalem",
+      onboardingCompletedAt: null,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    this.data.users.push(user);
+    this.data.businesses.push(business);
+    this.data.members.push({
+      id: randomUUID(),
+      businessId: business.id,
+      userId: user.id,
+      role: "OWNER",
+      createdAt: timestamp,
+    });
+    this.ensureAccountantContact(business.id, accountantName);
 
     this.save();
     return {
@@ -450,6 +427,25 @@ export class AppStore {
       whatsapp: this.serializeWhatsAppIntegration(business.id),
       nextStep: "connect_inbox",
     };
+  }
+
+  findBusinessesForSignIn(address: string): Array<{ id: string; name: string }> {
+    const email = normalizeEmail(address);
+    if (email.endsWith("@sendtoamram.co.il")) return [];
+    return this.data.businesses
+      .filter((business) => {
+        const firstMailbox = this.data.inboxConnections
+          .filter((entry) => entry.businessId === business.id && entry.authMethod === "OAUTH")
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+        return this.getOwnerForBusiness(business.id)?.email === email || firstMailbox?.email === email;
+      })
+      .map(({ id, name }) => ({ id, name }));
+  }
+
+  getBusinessNames(ids: string[]): Array<{ id: string; name: string }> {
+    return ids.flatMap((id) =>
+      this.data.businesses.filter((entry) => entry.id === id).map(({ id: found, name }) => ({ id: found, name })),
+    );
   }
 
   getOnboardingState(businessId: string) {

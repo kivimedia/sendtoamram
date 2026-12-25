@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { ownerCookie } from "./stubs/owner-cookie";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { createHash } from "crypto";
 import type { FastifyInstance } from "fastify";
@@ -117,7 +118,7 @@ describe("ingest route", () => {
   });
 
   it("answers 404 for a document with no stored file", async () => {
-    const res = await app.inject({ method: "GET", url: `/api/dashboard/${BUSINESS}/documents/${BUSINESS}/file` });
+    const res = await app.inject({ method: "GET", url: `/api/dashboard/${BUSINESS}/documents/${BUSINESS}/file`, headers: await ownerCookie(BUSINESS) });
     expect(res.statusCode).toBe(404);
   });
 });
