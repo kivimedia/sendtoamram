@@ -139,7 +139,8 @@ async function listAllMessageIds(accessToken: string, query: string): Promise<st
 
 /**
  * The pickup for an account that reads only its listed suppliers. The place in the mailbox moves
- * on only once every mail up to it has a verdict, so a run that ends early loses nothing.
+ * on only once every mail up to it was opened, and one that failed is on record to be tried again,
+ * so a run that ends early loses nothing.
  */
 async function syncListedSuppliers(
   accessToken: string,
@@ -148,7 +149,7 @@ async function syncListedSuppliers(
   vendorMappings: VendorCategoryMapping[],
   timeBudgetMs: number,
 ): Promise<{ newDocuments: number; aiRead: number; skippedNotReceipts: number }> {
-  const { mailsNotSettled, takeInMail } = await import("./mail-intake");
+  const { mailsNotSettled, mailsToRetry, takeInMail } = await import("./mail-intake");
   const startedAt = Date.now();
   const latestHistoryId = await getLatestHistoryId(accessToken);
   // Oldest first, as Gmail's history already is: a bill is taken before the receipt that pays it.
@@ -156,20 +157,21 @@ async function syncListedSuppliers(
   const listed = inbox.gmailHistoryId
     ? await fetchNewMessageIdsSinceHistory(accessToken, inbox.gmailHistoryId, listAll)
     : await listAll();
-  const waiting = await mailsNotSettled(inbox.businessId, listed);
+  const again = await mailsToRetry(inbox.businessId, inbox.id);
+  const waiting = await mailsNotSettled(inbox.businessId, [...again, ...listed]);
 
   const total = { newDocuments: 0, aiRead: 0, skippedNotReceipts: 0 };
   let left = waiting.length;
   for (const messageId of waiting) {
     if (total.aiRead >= AI_BATCH_LIMIT || Date.now() - startedAt > timeBudgetMs) break;
     const mail = await takeInMail(accessToken, messageId, inbox, rules, vendorMappings);
-    if (mail.done) left--;
+    if (mail.outcome !== "no_reader") left--;
     if (mail.created) total.newDocuments++;
     if (mail.usedAi) total.aiRead++;
     if (mail.done && !mail.created) total.skippedNotReceipts++;
   }
   if (left === 0) await store.updateInboxSyncCursor(inbox.id, latestHistoryId);
-  console.log(`[gmail-sync] Listed suppliers only: ${total.newDocuments} new, ${total.aiRead} AI reads, ${left} mails left for the next run`);
+  console.log(`[gmail-sync] Listed suppliers only: ${total.newDocuments} new, ${total.aiRead} AI reads, ${left} mails not opened yet`);
   return total;
 }
 

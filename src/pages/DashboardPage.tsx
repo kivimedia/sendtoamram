@@ -98,6 +98,7 @@ const mailHoldText: Record<string, string> = {
   several_files: "יש במייל כמה קבצים, ולא ברור מי מהם החשבונית.",
   before_start: "החשבונית מתקופה שלפני תחילת האיסוף.",
   unreadable: "לא הצלחנו לקרוא את המייל.",
+  maybe_paired: "ייתכן שזה אותו תשלום שכבר נקלט ממסמך אחר, וייתכן שזה חיוב של חודש חדש.",
   paired: "אותו תשלום כבר נקלט ממסמך אחר, ולכן המסמך הזה לא נשלח.",
 };
 
@@ -304,7 +305,8 @@ const DashboardPage = () => {
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       toast({
         title: status === "ignored" ? "המסמך עבר ל'לא רלוונטי'"
-          : result.status === "review" ? "המסמך חזר לרשימת הבדיקה" : "המסמך ברשימת הממתינות",
+          : result.status === "review" ? "המסמך חזר לרשימת הבדיקה"
+          : result.status === "ignored" ? "אותו תשלום כבר נקלט ממסמך אחר, ולכן המסמך הזה לא יישלח" : "המסמך ברשימת הממתינות",
       });
     },
     onError: () => {

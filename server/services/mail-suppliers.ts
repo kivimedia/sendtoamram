@@ -11,7 +11,7 @@ import { expenseBotNumber } from "./expense-bots";
 /** Why a bill waits for the owner. "paired" is kept aside: the same payment is already counted. */
 export type MailHold =
   | "unknown_sender" | "unverified_sender" | "maybe_own" | "reply" | "no_amount"
-  | "no_file" | "several_files" | "before_start" | "unreadable" | "paired";
+  | "no_file" | "several_files" | "before_start" | "unreadable" | "maybe_paired" | "paired";
 
 export interface MailSupplier {
   id: string;
@@ -87,6 +87,7 @@ export function ensureMailSchema(): Promise<void> {
     await pool.query(`CREATE TABLE IF NOT EXISTS mail_seen (
       business_id uuid NOT NULL,
       gmail_message_id text NOT NULL,
+      inbox_connection_id uuid NOT NULL,
       state text NOT NULL CHECK (state IN ('reading', 'failed', 'done')),
       outcome text,
       attempts integer NOT NULL DEFAULT 1,
@@ -283,26 +284,30 @@ export function judgeBill(mail: MailFacts, bill: BillFacts, files: "none" | "one
 }
 
 const PAIR_WINDOW_MS = 45 * 24 * 60 * 60_000;
+// Further apart than this, with no shared document number, it may as well be next month's bill.
+const SURE_PAIR_MS = 21 * 24 * 60 * 60_000;
 
 /** The bill this receipt pays (or the receipt that already came for this bill): one payment, one file. */
 export async function findSamePayment(businessId: string, doc: {
   supplierId: string; amountCents: number; currency: string; issuedAt: Date; type: string; docNumber: string | null;
-}): Promise<string | null> {
+}): Promise<{ id: string; sure: boolean } | null> {
   const isInvoice = doc.type === "INVOICE";
   const at = doc.issuedAt.getTime();
   const [from, to] = isInvoice ? [at - 86_400_000, at + PAIR_WINDOW_MS] : [at - PAIR_WINDOW_MS, at + 86_400_000];
-  const r = await pool.query<{ id: string }>(
-    `SELECT d.id FROM documents d
+  const r = await pool.query<{ id: string; sure: boolean }>(
+    `SELECT d.id, (($8::text IS NOT NULL AND d.mail_doc_number IS NOT DISTINCT FROM $8::text)
+        OR abs(extract(epoch FROM d.issued_at - $9::timestamptz)) * 1000 <= ${SURE_PAIR_MS}) AS sure
+      FROM documents d
       WHERE d.business_id = $1 AND d.mail_supplier_id = $2 AND d.amount_cents = $3 AND d.currency = $4
         AND d.status IN ('PENDING', 'SENT') AND d.mail_hold IS NULL
         AND ((d.issued_at BETWEEN $5 AND $6 AND (d.type = 'INVOICE') <> $7
               AND NOT EXISTS (SELECT 1 FROM documents p WHERE p.mail_paired_with = d.id))
           OR ($8::text IS NOT NULL AND d.mail_doc_number = $8::text))
-      ORDER BY d.issued_at DESC LIMIT 1`,
+      ORDER BY sure DESC, d.issued_at DESC LIMIT 1`,
     [businessId, doc.supplierId, doc.amountCents, doc.currency, new Date(from).toISOString(), new Date(to).toISOString(),
-      isInvoice, doc.docNumber],
+      isInvoice, doc.docNumber, doc.issuedAt.toISOString()],
   );
-  return r.rows[0]?.id ?? null;
+  return r.rows[0] ?? null;
 }
 
 // ─── the owner's list and the owner's word ───
@@ -353,9 +358,10 @@ export async function removeMailSupplier(businessId: string, supplierId: string)
 /**
  * The owner put a document back to "waiting to go out". For a held mail bill that is the approval:
  * the hold ends and a new sender joins the list. Taking back an "ignore" is not an approval, so
- * that bill returns to the review list. Returns the status to save.
+ * that bill returns to the review list. A payment that already counts through another document is
+ * set aside once; approved again after that, it goes. Returns the status to save.
  */
-export async function statusAfterOwnerRelease(businessId: string, documentId: string): Promise<"PENDING" | "REVIEW"> {
+export async function statusAfterOwnerRelease(businessId: string, documentId: string): Promise<"PENDING" | "REVIEW" | "IGNORED"> {
   // to_jsonb: accounts without mail rules may not have these columns yet.
   const r = await pool.query<{ row: Record<string, any> }>(
     `SELECT to_jsonb(d) - 'raw_text' AS row FROM documents d WHERE d.business_id = $1 AND d.id = $2`,
@@ -373,6 +379,19 @@ export async function statusAfterOwnerRelease(businessId: string, documentId: st
       supplierId = await addMailSupplier(businessId, {
         sender: doc.mail_sender, label: doc.vendor_name, issuer: shared ? doc.mail_issuer : null,
       });
+    }
+  }
+  if (supplierId && doc.amount_cents > 0 && doc.mail_hold !== "paired") {
+    const same = await findSamePayment(businessId, {
+      supplierId, amountCents: doc.amount_cents, currency: doc.currency, issuedAt: new Date(doc.issued_at),
+      type: doc.type, docNumber: doc.mail_doc_number ?? null,
+    });
+    if (same?.sure) {
+      await pool.query(
+        `UPDATE documents SET mail_hold = 'paired', mail_paired_with = $3, mail_supplier_id = $4 WHERE business_id = $1 AND id = $2`,
+        [businessId, documentId, same.id, supplierId],
+      );
+      return "IGNORED";
     }
   }
   await pool.query(

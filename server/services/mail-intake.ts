@@ -14,6 +14,8 @@ import {
 
 const MAX_ATTEMPTS = 5;
 const RETRY_AFTER_MIN = 30;
+// After MAX_ATTEMPTS a mail that still fails is tried less often, but never dropped.
+const SLOW_RETRY_MIN = 6 * 60;
 // A read that died with its run.
 const STALE_MIN = 10;
 
@@ -81,6 +83,15 @@ export async function mailsNotSettled(businessId: string, messageIds: string[]):
   return [...new Set(messageIds)].filter((id) => !settled.has(id));
 }
 
+/** Mails of this mailbox that were opened and have no verdict: a failed read, or a run cut short. */
+export async function mailsToRetry(businessId: string, inboxId: string): Promise<string[]> {
+  const r = await pool.query<{ id: string }>(
+    `SELECT gmail_message_id AS id FROM mail_seen WHERE business_id = $1 AND inbox_connection_id = $2 AND state <> 'done' ORDER BY at`,
+    [businessId, inboxId],
+  );
+  return r.rows.map((row) => row.id);
+}
+
 export async function takeInMail(
   accessToken: string,
   messageId: string,
@@ -95,13 +106,14 @@ export async function takeInMail(
 
   // Only one run reads a mail, and a failed read rests before the next try.
   const claim = await pool.query<{ attempts: number }>(
-    `INSERT INTO mail_seen (business_id, gmail_message_id, state) VALUES ($1, $2, 'reading')
+    `INSERT INTO mail_seen (business_id, gmail_message_id, inbox_connection_id, state) VALUES ($1, $2, $3, 'reading')
      ON CONFLICT (business_id, gmail_message_id) DO UPDATE
-       SET state = 'reading', attempts = mail_seen.attempts + 1, at = now()
-       WHERE (mail_seen.state = 'failed' AND mail_seen.at < now() - interval '${RETRY_AFTER_MIN} minutes')
+       SET state = 'reading', inbox_connection_id = excluded.inbox_connection_id, attempts = mail_seen.attempts + 1, at = now()
+       WHERE (mail_seen.state = 'failed' AND mail_seen.at < now() - make_interval(mins =>
+              CASE WHEN mail_seen.attempts >= ${MAX_ATTEMPTS} THEN ${SLOW_RETRY_MIN} ELSE ${RETRY_AFTER_MIN} END))
           OR (mail_seen.state = 'reading' AND mail_seen.at < now() - interval '${STALE_MIN} minutes')
      RETURNING attempts`,
-    [businessId, messageId],
+    [businessId, messageId, inbox.id],
   );
   if (claim.rows.length === 0) {
     const [open] = await mailsNotSettled(businessId, [messageId]);
@@ -199,10 +211,13 @@ export async function takeInMail(
     const currency = bill?.currency ?? "ILS";
     let pairedWith: string | null = null;
     if (supplier && !hold) {
-      pairedWith = await findSamePayment(businessId, {
+      const same = await findSamePayment(businessId, {
         supplierId: supplier.id, amountCents, currency, issuedAt, type, docNumber: bill?.documentNumber ?? null,
       });
-      if (pairedWith) hold = "paired";
+      if (same) {
+        pairedWith = same.id;
+        hold = same.sure ? "paired" : "maybe_paired";
+      }
     }
 
     const vendor = supplier?.label ?? bill?.issuerName ?? (mail.envelope.name || mail.envelope.address);
@@ -232,10 +247,10 @@ export async function takeInMail(
     await settle("done", outcome);
     return result(outcome, { created: true, usedAi });
   } catch (error) {
-    // A mail deleted before it was read is over; anything else is tried again, then given up on aloud.
+    // A mail deleted before it was read is over; anything else is tried again.
     const gone = /\/messages\/[^/]+ failed \(404\)|format=full failed \(404\)/.test(error instanceof Error ? error.message : "");
-    console.error(`[mail-intake] ${messageId} ${gone ? "is gone" : lastTry ? "given up" : "failed"}:`, error);
-    await settle(gone || lastTry ? "done" : "failed", gone ? "gone" : lastTry ? "gave_up" : "error");
-    return result(gone ? "gone" : "error", { done: gone || lastTry, usedAi });
+    console.error(`[mail-intake] ${messageId} ${gone ? "is gone" : "failed"}:`, error);
+    await settle(gone ? "done" : "failed", gone ? "gone" : "error");
+    return result(gone ? "gone" : "error", { done: gone, usedAi });
   }
 }

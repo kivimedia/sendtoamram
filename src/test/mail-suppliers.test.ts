@@ -60,6 +60,7 @@ interface Mail { id: string; message: any; file?: string }
 let mailbox: Mail[] = [];
 let queries: string[] = [];
 let n = 0;
+let gmailDown = false;
 interface MailInput {
   from: string; subject: string; at?: string; pdf?: string | false; pdfs?: string[]; labels?: string[];
   headers?: Record<string, string>; auth?: string | null; html?: string; bill?: Record<string, unknown>;
@@ -109,6 +110,7 @@ vi.stubGlobal("fetch", async (input: string) => {
   }
   const [, id, attachment] = path.match(/^\/messages\/([^/]+)(\/attachments\/.+)?$/)!;
   const mail = mailbox.find((m) => m.id === id);
+  if (gmailDown) return json({ error: "backend error" }, 503);
   if (!mail) return json({ error: "not found" }, 404);
   return json(attachment ? { data: Buffer.from(mail.file!).toString("base64url") } : mail.message);
 });
@@ -179,7 +181,7 @@ beforeEach(async () => {
     INSERT INTO accountant_contacts (business_id, name, phone, bot_invoices_since) VALUES ('${BIZ}', 'Amram', '+972553055098', '2026-09-01');
     INSERT INTO inbox_connections (id, business_id, provider, email, status, auth_method, oauth_connection_id)
       VALUES ('${INBOX}', '${BIZ}', 'GMAIL', 'owner@example.com', 'CONNECTED', 'OAUTH', '${OAUTH}');`);
-  mailbox = []; queries = []; n = 0; sentToBot.length = 0;
+  mailbox = []; queries = []; n = 0; gmailDown = false; sentToBot.length = 0;
   Object.assign(ai, { bills: {}, fail: new Set(), asked: [] });
 });
 
@@ -295,7 +297,7 @@ describe("the 5-minute pickup", () => {
     ai.fail.add("קבלה");
     await sync();
     expect(await docs()).toEqual([]);
-    expect(await q(`SELECT gmail_history_id AS h FROM inbox_connections`)).toEqual([{ h: "h0" }]);
+    expect(await q(`SELECT state FROM mail_seen`)).toEqual([{ state: "failed" }]); // on record, to be tried again
     ai.fail.clear();
     await sync(); // too early for another try
     expect(await docs()).toEqual([]);
@@ -314,6 +316,28 @@ describe("the 5-minute pickup", () => {
       await h.db.exec(`UPDATE mail_seen SET at = now() - interval '31 minutes'`);
     }
     expect(await docs()).toMatchObject([{ status: "REVIEW", hold: "unreadable" }]);
+  });
+
+  it("a long Gmail outage loses no bill", async () => {
+    await setup();
+    addMail({ from: POWER, subject: "קבלה" });
+    gmailDown = true;
+    for (let i = 0; i < 7; i++) {
+      await sync();
+      await h.db.exec(`UPDATE mail_seen SET at = now() - interval '7 hours'`);
+    }
+    gmailDown = false;
+    await sync();
+    expect(await docs()).toMatchObject([{ status: "PENDING" }]);
+  });
+
+  it("asks the owner when a receipt may be last month's payment or a new month's bill", async () => {
+    await setup();
+    addMail({ from: POWER, subject: "dec", at: "2026-12-02T08:00:00Z", bill: { type: "INVOICE" } });
+    addMail({ from: POWER, subject: "jan", at: "2027-01-02T08:00:00Z", bill: { type: "RECEIPT" } });
+    await sync();
+    expect((await docs()).map((d) => [d.status, d.hold])).toEqual([["PENDING", null], ["REVIEW", "maybe_paired"]]);
+    expect(await release((await docs())[1].id)).toMatchObject({ status: "pending" });
   });
 
   it("two runs at once read a mail once", async () => {
@@ -352,6 +376,21 @@ describe("the owner's word", () => {
     addMail({ from: "billing@city.example", subject: "ארנונה 2", at: "2026-12-20T08:00:00Z" });
     await sync();
     expect((await docs()).map((d) => [d.vendor, d.status, d.hold])).toEqual([["City Hall", "PENDING", null], ["City Hall", "PENDING", null]]);
+  });
+
+  it("approving a new supplier's bill and its receipt still counts one payment", async () => {
+    await setup();
+    addMail({ from: "billing@city.example", subject: "bill", at: "2026-12-02T08:00:00Z", bill: { type: "INVOICE" } });
+    addMail({ from: "billing@city.example", subject: "receipt", at: "2026-12-05T08:00:00Z", bill: { type: "RECEIPT" } });
+    await sync();
+    const [bill, receipt] = await docs();
+    await release(bill.id);
+    await release(receipt.id);
+    expect((await docs()).map((d) => [d.status, d.hold])).toEqual([["PENDING", null], ["IGNORED", "paired"]]);
+    // The owner has the last word: taken back and approved again, it goes.
+    await release(receipt.id);
+    await release(receipt.id);
+    expect((await docs())[1]).toMatchObject({ status: "PENDING", hold: null });
   });
 
   it("on a shared invoicing service only that one business is added", async () => {
@@ -452,6 +491,18 @@ describe("the 3-year scan", () => {
   it("leaves a mail the AI could not read to the pickup", async () => {
     await setup();
     addMail({ from: POWER, subject: "קבלה" });
+    ai.fail.add("קבלה");
+    await scan();
+    ai.fail.clear();
+    await h.db.exec(`UPDATE mail_seen SET at = now() - interval '31 minutes'`);
+    await sync();
+    expect(await docs()).toMatchObject([{ status: "PENDING" }]);
+  });
+
+  it("a mail it could not read comes in later, though the pickup is already past it", async () => {
+    await setup();
+    addMail({ from: POWER, subject: "קבלה" });
+    await h.db.exec(`UPDATE inbox_connections SET gmail_history_id = 'h1'`);
     ai.fail.add("קבלה");
     await scan();
     ai.fail.clear();
