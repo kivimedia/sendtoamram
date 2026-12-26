@@ -1,6 +1,7 @@
 import { pool } from "../db";
 import { AD_SOURCES, ensureAdInvoiceSchema } from "./ad-invoices";
 import { expenseBotNumber } from "./expense-bots";
+import { ensureMailSchema, mailBillMayGo } from "./mail-suppliers";
 
 // An accountant contact that is an expenses bot gets each invoice as it arrives. The bot books
 // every file it receives, so the rule here is: the same PDF never goes out twice, and when it is
@@ -32,6 +33,7 @@ let schemaReady: Promise<void> | null = null;
 export function ensureBotDeliverySchema(): Promise<void> {
   schemaReady ??= (async () => {
     await ensureAdInvoiceSchema();
+    await ensureMailSchema();
     await pool.query(`ALTER TABLE accountant_contacts ADD COLUMN IF NOT EXISTS bot_invoices_since timestamptz`);
     // Keyed by the file itself, not tied to the document row: deleting a document and collecting
     // it again must not book the expense again.
@@ -89,6 +91,7 @@ interface PendingFile {
   vendor: string;
   issuedAt: Date;
   filename: string;
+  mimeType: string;
   sha256: string;
   content: Uint8Array;
 }
@@ -106,14 +109,16 @@ export async function deliverNewInvoicesToBot(biz: BotContact, options: RunOptio
 
   // The first run for a bot starts at the current month, so nobody's old invoices pour in.
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const contact = await pool.query<{ since: Date }>(
+  const contact = await pool.query<{ since: Date; mailSince: Date | null }>(
     `UPDATE accountant_contacts SET bot_invoices_since = COALESCE(bot_invoices_since, $2)
-      WHERE business_id = $1 RETURNING bot_invoices_since AS since`,
+      WHERE business_id = $1 RETURNING bot_invoices_since AS since, mail_invoices_since AS "mailSince"`,
     [biz.businessId, monthStart.toISOString()],
   );
   const since = contact.rows[0]?.since ?? monthStart;
-  // Only what the ad collector brought: those are always the owner's own expenses. Mail and
-  // WhatsApp documents can be invoices the owner issued to customers.
+  const mailSince = contact.rows[0]?.mailSince ?? null;
+  // What the ad collector brought is always the owner's own expense. A mailed bill goes only from a
+  // listed supplier or on the owner's word, and only once mail was switched on for this bot. The
+  // rest, WhatsApp documents too, can be invoices the owner issued to customers.
   const eligible = [biz.businessId, new Date(since).toISOString(), [...AD_SOURCES]];
 
   const review = await pool.query<{ n: number }>(
@@ -125,16 +130,19 @@ export async function deliverNewInvoicesToBot(biz: BotContact, options: RunOptio
 
   const waiting = await pool.query<PendingFile>(
     `SELECT d.id AS "documentId", d.vendor_name AS vendor, d.issued_at AS "issuedAt",
-            f.filename, f.sha256, f.content
+            f.filename, f.mime_type AS "mimeType", f.sha256, f.content
        FROM documents d
        JOIN document_files f ON f.document_id = d.id
        LEFT JOIN bot_deliveries b
          ON b.business_id = d.business_id AND b.recipient = $4 AND b.sha256 = f.sha256
-      WHERE d.business_id = $1 AND d.issued_at >= $2 AND d.source = ANY($3::text[]) AND d.status = 'PENDING'
+      WHERE d.business_id = $1
+        AND ((d.issued_at >= $2 AND d.source = ANY($3::text[]) AND d.status = 'PENDING')
+          OR ($7::timestamptz IS NOT NULL AND ${mailBillMayGo("$7")}))
         AND (b.id IS NULL OR (b.state = 'refused' AND b.attempts < $5 AND b.claimed_at <= $6))
       ORDER BY d.issued_at ASC
       LIMIT ${MAX_PER_RUN}`,
-    [...eligible, to, MAX_ATTEMPTS, new Date(now.getTime() - RETRY_AFTER_MS).toISOString()],
+    [...eligible, to, MAX_ATTEMPTS, new Date(now.getTime() - RETRY_AFTER_MS).toISOString(),
+      mailSince && new Date(mailSince).toISOString()],
   );
 
   if (waiting.rows.length > 0) {
@@ -225,7 +233,7 @@ async function sendFiles(
 
     let messageId: string | undefined;
     try {
-      const sent = await bridgeSendDocument(biz.businessId, to, Buffer.from(file.content), file.filename);
+      const sent = await bridgeSendDocument(biz.businessId, to, Buffer.from(file.content), file.filename, undefined, file.mimeType);
       if (!sent.ok) throw new Error("the sender did not confirm the document");
       messageId = sent.messageId;
     } catch (error) {

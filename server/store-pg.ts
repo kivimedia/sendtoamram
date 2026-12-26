@@ -655,6 +655,7 @@ export class AppStorePg {
       `SELECT d.id, d.vendor_name AS vendor, d.amount_cents AS "amountCents",
               d.currency, d.issued_at AS "issuedAt", d.category,
               d.status, d.source, d.type, d.confidence,
+              to_jsonb(d) ->> 'mail_hold' AS "mailHold", to_jsonb(d) ->> 'mail_sender' AS "mailSender",
               ${INBOX_PROVIDER_SQL} AS "inboxProvider"
        FROM documents d
        LEFT JOIN inbox_connections ic ON ic.id = d.inbox_connection_id
@@ -679,6 +680,8 @@ export class AppStorePg {
         type: r.type.toLowerCase(),
         confidence: parseFloat(r.confidence),
         hasFile: withFiles.has(r.id),
+        mailHold: r.mailHold ?? null,
+        mailSender: r.mailSender ?? null,
       })),
     };
   }
@@ -713,6 +716,8 @@ export class AppStorePg {
       rawText: row.raw_text,
       comments: row.comments ?? null,
       hasFile: withFiles.has(row.id),
+      mailHold: row.mail_hold ?? null,
+      mailSender: row.mail_sender ?? null,
       createdAt: row.created_at?.toISOString?.() ?? row.created_at,
       updatedAt: row.updated_at?.toISOString?.() ?? row.updated_at,
     };
@@ -1158,6 +1163,10 @@ export class AppStorePg {
     if (!doc) throw new Error("Document not found");
 
     if (updates.status?.toUpperCase() === "IGNORED") await ensureAdInvoiceSchema();
+    if (updates.status?.toUpperCase() === "PENDING") {
+      const { statusAfterOwnerRelease } = await import("./services/mail-suppliers");
+      updates = { ...updates, status: await statusAfterOwnerRelease(businessId, documentId) };
+    }
 
     const sets: string[] = [];
     const vals: any[] = [];
@@ -1515,6 +1524,14 @@ export class AppStorePg {
        WHERE business_id = $1
        ORDER BY correction_count DESC, updated_at DESC`,
       [businessId],
+    );
+  }
+
+  /** Takes back what a scan saved and the AI then called "not a bill", unless the owner touched it. */
+  async deleteScannedDocument(businessId: string, documentId: string): Promise<void> {
+    await this.query(
+      `DELETE FROM documents WHERE business_id = $1 AND id = $2 AND source = 'EMAIL' AND status = 'PENDING' AND comments IS NULL`,
+      [businessId, documentId],
     );
   }
 

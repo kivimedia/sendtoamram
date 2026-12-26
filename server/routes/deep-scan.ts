@@ -1,6 +1,8 @@
 import { FastifyInstance } from "fastify";
 import { store } from "../store";
 import { env } from "../config";
+import { loadMailRules } from "../services/mail-suppliers";
+import { supplierMailQuery } from "../services/gmail-sync";
 
 export async function registerDeepScanRoutes(app: FastifyInstance): Promise<void> {
   // Start a deep scan for a business
@@ -43,11 +45,12 @@ export async function registerDeepScanRoutes(app: FastifyInstance): Promise<void
       const inbox = inboxes[0];
 
       // Build Gmail search query for invoices going back 3 years
-      const afterDate = new Date();
-      afterDate.setFullYear(afterDate.getFullYear() - 3);
+      const rules = await loadMailRules(businessId);
+      const afterDate = rules ? new Date(rules.since) : new Date();
+      if (!rules) afterDate.setFullYear(afterDate.getFullYear() - 3);
       const afterStr = `${afterDate.getFullYear()}/${String(afterDate.getMonth() + 1).padStart(2, "0")}/${String(afterDate.getDate()).padStart(2, "0")}`;
 
-      const gmailQuery = `after:${afterStr} (has:attachment OR subject:(חשבונית OR invoice OR receipt OR קבלה OR payment OR תשלום OR billing OR הזמנה))`;
+      const gmailQuery = rules ? supplierMailQuery(rules) : `after:${afterStr} (has:attachment OR subject:(חשבונית OR invoice OR receipt OR קבלה OR payment OR תשלום OR billing OR הזמנה))`;
 
       const { id } = await store.createScanJob(
         businessId,

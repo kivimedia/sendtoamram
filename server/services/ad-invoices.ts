@@ -225,6 +225,7 @@ export async function storedFilesForPeriod(
     `SELECT f.filename, f.content, f.size_bytes
        FROM document_files f JOIN documents d ON d.id = f.document_id
       WHERE f.business_id = $1 AND d.issued_at >= $2 AND d.issued_at < $3 AND d.status <> 'IGNORED'
+        AND to_jsonb(d) ->> 'mail_hold' IS NULL
       ORDER BY d.issued_at ASC`,
     [businessId, from.toISOString(), to.toISOString()],
   );

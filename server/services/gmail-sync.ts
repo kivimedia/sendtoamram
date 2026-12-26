@@ -3,6 +3,14 @@ import { store } from "../store";
 import { getValidAccessToken } from "./oauth";
 import { isAiEnabled, extractInvoiceFromText, extractInvoiceFromImage, extractInvoiceFromPdf, type VendorCategoryMapping, type ExtractedInvoice } from "./ai";
 
+import { loadMailRules, type MailRules } from "./mail-suppliers";
+
+// Max AI reads per run, inside a time budget well under the function's 300 s limit.
+// Only a real AI call uses a slot: a file the AI could not read used to use one up, so
+// five mislabelled PDFs at the top of the inbox meant no receipt was read at all.
+const AI_BATCH_LIMIT = 25;
+const AI_TIME_BUDGET_MS = 150_000;
+
 const GMAIL_API = "https://gmail.googleapis.com/gmail/v1";
 
 interface GmailMessage {
@@ -70,6 +78,7 @@ async function fetchRecentMessageIds(accessToken: string, maxResults: number, af
 async function fetchNewMessageIdsSinceHistory(
   accessToken: string,
   startHistoryId: string,
+  onExpired: () => Promise<string[]> = () => fetchRecentMessageIds(accessToken, 50),
 ): Promise<string[]> {
   const ids: string[] = [];
   let pageToken: string | undefined;
@@ -97,12 +106,71 @@ async function fetchNewMessageIdsSinceHistory(
     // If history ID is invalid/expired, fall back to full fetch
     if (error.message?.includes("404") || error.message?.includes("historyId")) {
       console.warn("Gmail historyId expired, falling back to full fetch");
-      return fetchRecentMessageIds(accessToken, 50);
+      return onExpired();
     }
     throw error;
   }
 
   return ids;
+}
+
+/** The mail worth opening for an account that reads only its listed suppliers. */
+export function supplierMailQuery(rules: MailRules): string {
+  // Gmail counts days in its own time zone, so ask one day early; the exact start is checked per mail.
+  const from = new Date(rules.since.getTime() - 86_400_000).toISOString().slice(0, 10).replace(/-/g, "/");
+  const senders = [...new Set(rules.suppliers.map((s) => `from:${s.sender.replace(/^@/, "")}`))];
+  const bills = "subject:(חשבונית OR חשבון OR קבלה OR תשלום OR חיוב OR ארנונה OR אגרה OR invoice OR receipt OR payment OR billing OR bill OR statement OR subscription)";
+  const files = "filename:(חשבונית OR קבלה OR חשבון OR invoice OR receipt OR bill)";
+  return `after:${from} -in:sent -in:drafts -in:chats (${[...senders, bills, files].join(" OR ")})`;
+}
+
+async function listAllMessageIds(accessToken: string, query: string): Promise<string[]> {
+  const ids: string[] = [];
+  let pageToken: string | undefined;
+  do {
+    const params = new URLSearchParams({ maxResults: "500", q: query });
+    if (pageToken) params.set("pageToken", pageToken);
+    const data: GmailListResponse = await gmailFetch(accessToken, `/messages?${params.toString()}`);
+    ids.push(...(data.messages ?? []).map((m) => m.id));
+    pageToken = data.nextPageToken;
+  } while (pageToken);
+  return ids;
+}
+
+/**
+ * The pickup for an account that reads only its listed suppliers. The place in the mailbox moves
+ * on only once every mail up to it has a verdict, so a run that ends early loses nothing.
+ */
+async function syncListedSuppliers(
+  accessToken: string,
+  inbox: { id: string; businessId: string; gmailHistoryId?: string | null },
+  rules: MailRules,
+  vendorMappings: VendorCategoryMapping[],
+  timeBudgetMs: number,
+): Promise<{ newDocuments: number; aiRead: number; skippedNotReceipts: number }> {
+  const { mailsNotSettled, takeInMail } = await import("./mail-intake");
+  const startedAt = Date.now();
+  const latestHistoryId = await getLatestHistoryId(accessToken);
+  // Oldest first, as Gmail's history already is: a bill is taken before the receipt that pays it.
+  const listAll = async () => (await listAllMessageIds(accessToken, supplierMailQuery(rules))).reverse();
+  const listed = inbox.gmailHistoryId
+    ? await fetchNewMessageIdsSinceHistory(accessToken, inbox.gmailHistoryId, listAll)
+    : await listAll();
+  const waiting = await mailsNotSettled(inbox.businessId, listed);
+
+  const total = { newDocuments: 0, aiRead: 0, skippedNotReceipts: 0 };
+  let left = waiting.length;
+  for (const messageId of waiting) {
+    if (total.aiRead >= AI_BATCH_LIMIT || Date.now() - startedAt > timeBudgetMs) break;
+    const mail = await takeInMail(accessToken, messageId, inbox, rules, vendorMappings);
+    if (mail.done) left--;
+    if (mail.created) total.newDocuments++;
+    if (mail.usedAi) total.aiRead++;
+    if (mail.done && !mail.created) total.skippedNotReceipts++;
+  }
+  if (left === 0) await store.updateInboxSyncCursor(inbox.id, latestHistoryId);
+  console.log(`[gmail-sync] Listed suppliers only: ${total.newDocuments} new, ${total.aiRead} AI reads, ${left} mails left for the next run`);
+  return total;
 }
 
 export async function fetchGmailMessage(accessToken: string, messageId: string): Promise<GmailMessage> {
@@ -357,7 +425,14 @@ export async function syncGmailInbox(
     throw new Error("OAuth connection not found");
   }
 
+  // Read before the mailbox is opened: when the rules cannot be read, nothing is.
+  const rules = await loadMailRules(inbox.businessId);
   const accessToken = await getValidAccessToken(oauth, store, env);
+  if (rules) {
+    const mappings = await store.getVendorCategoryMappings(inbox.businessId);
+    // The owner is waiting on the page during a quick scan; the pickup goes on from there.
+    return syncListedSuppliers(accessToken, inbox, rules, mappings, quickScan ? 25_000 : AI_TIME_BUDGET_MS);
+  }
 
   // Determine sync strategy
   const historyId = inbox.gmailHistoryId;
@@ -391,11 +466,6 @@ export async function syncGmailInbox(
   let newDocuments = 0;
   let aiProcessed = 0;
   let skippedNotReceipts = 0;
-  // Max AI reads per run, inside a time budget well under the function's 300 s limit.
-  // Only a real AI call uses a slot: a file the AI could not read used to use one up, so
-  // five mislabelled PDFs at the top of the inbox meant no receipt was read at all.
-  const AI_BATCH_LIMIT = 25;
-  const AI_TIME_BUDGET_MS = 150_000;
   const startedAt = Date.now();
 
   for (const messageId of messageIds) {

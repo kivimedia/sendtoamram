@@ -9,6 +9,7 @@ import {
   getLatestHistoryId,
   attachmentKind,
 } from "./gmail-sync";
+import { loadMailRules } from "./mail-suppliers";
 
 const TIME_BUDGET_MS = 22_000; // 22s — leave 8s buffer for Vercel's 30s limit
 
@@ -121,6 +122,7 @@ export async function processRegexBatch(scanJobId: string): Promise<{ processed:
     return { processed: 0, created: 0, done: true };
   }
 
+  const rules = await loadMailRules(inbox.businessId);
   const accessToken = await getValidAccessToken(oauth, store, env);
   const startTime = Date.now();
 
@@ -141,11 +143,14 @@ export async function processRegexBatch(scanJobId: string): Promise<{ processed:
       });
     } else {
       console.log("[deep-scan] Processing complete — no AI needed");
-      // Update history cursor so incremental sync resumes properly
-      try {
-        const latestHistoryId = await getLatestHistoryId(accessToken);
-        await store.updateInboxSyncCursor(job.inboxConnectionId, latestHistoryId);
-      } catch { /* ignore */ }
+      // Update history cursor so incremental sync resumes properly. With a supplier list the pickup
+      // keeps its own place: moving it here would skip a mail that still has no verdict.
+      if (!rules) {
+        try {
+          const latestHistoryId = await getLatestHistoryId(accessToken);
+          await store.updateInboxSyncCursor(job.inboxConnectionId, latestHistoryId);
+        } catch { /* ignore */ }
+      }
       await store.updateScanJob(scanJobId, { status: "COMPLETED" });
     }
     return { processed: 0, created: 0, done: true };
@@ -166,6 +171,17 @@ export async function processRegexBatch(scanJobId: string): Promise<{ processed:
 
     const item = batch[i];
     try {
+      if (rules) {
+        // Same judge as the 5-minute pickup, AI read included, so there is no second pass. A mail
+        // it could not settle now is left to that pickup.
+        const { takeInMail } = await import("./mail-intake");
+        const mail = await takeInMail(accessToken, item.gmailMessageId, inbox, rules);
+        await store.updateScanMessage(item.id, { status: mail.created ? "AI_DONE" : "SKIPPED" });
+        processed++;
+        if (mail.created) created++;
+        continue;
+      }
+
       // Check for duplicate
       const isDup = await store.hasDocumentForGmailMessage(inbox.businessId, item.gmailMessageId);
       if (isDup) {
@@ -365,7 +381,10 @@ export async function processAiBatch(scanJobId: string): Promise<{ processed: nu
         extracted = await extractInvoiceFromImage(inbox.businessId, base64Data, kind.mediaType, cheapModel, vendorMappings);
       }
 
-      if (extracted && extracted.confidence > 0.2 && item.documentId) {
+      if (extracted?.isReceipt === false && item.documentId) {
+        // Not a bill at all: the first pass saved it before anyone read it.
+        await store.deleteScannedDocument(inbox.businessId, item.documentId);
+      } else if (extracted && extracted.confidence > 0.2 && item.documentId) {
         const updates: Record<string, any> = {};
         if (extracted.vendorName) updates.vendorName = extracted.vendorName;
         if (extracted.amountCents) updates.amountCents = extracted.amountCents;

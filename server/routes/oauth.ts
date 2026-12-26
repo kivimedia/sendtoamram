@@ -10,6 +10,7 @@ import {
   isOAuthConfigured,
   parseOAuthState,
 } from "../services/oauth";
+import { loadMailRules } from "../services/mail-suppliers";
 import { OAUTH_NONCE_COOKIE, readCookie, setOwnerSession, signedInAccounts } from "../services/owner-auth";
 
 const providerSchema = z.object({
@@ -139,6 +140,11 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
         expiresAt: tokens.expiresAt,
       });
 
+      // An account with a supplier list came from its settings, and the set-up page's scan buttons
+      // are not its next step: back to the mailboxes tab.
+      if (await loadMailRules(state.businessId).catch(() => null)) {
+        return reply.redirect(`${env.FRONTEND_BASE_URL}/settings?tab=inboxes&connected=${provider}`);
+      }
       return reply.redirect(
         onboardingRedirect({
           status: "success",

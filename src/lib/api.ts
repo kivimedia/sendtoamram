@@ -98,6 +98,9 @@ export interface DashboardDocument {
   confidence?: number;
   /** The original PDF is stored in the app (ad platform statements and receipts). */
   hasFile?: boolean;
+  /** Why a mailed bill waits for the owner, for accounts that read only listed suppliers. */
+  mailHold?: string | null;
+  mailSender?: string | null;
 }
 
 export interface DashboardDocumentDetail extends DashboardDocument {
@@ -166,7 +169,7 @@ export interface WhatsAppSessionResponse {
 
 /** Not signed in, or signed in to another account: the sign-in page is the only way forward. */
 function goToSignIn(): void {
-  rememberReturnPath(window.location.pathname);
+  rememberReturnPath(window.location.pathname + window.location.search);
   window.location.assign("/signin");
 }
 
@@ -371,6 +374,32 @@ export function updateSettingsAccountant(
     method: "PATCH",
     body: JSON.stringify(payload),
   });
+}
+
+export interface MailSuppliersResponse {
+  on: boolean;
+  since: string | null;
+  taxNumber: string | null;
+  suppliers: Array<{ id: string; sender: string; label: string; issuer: string | null }>;
+}
+
+export function getMailSuppliers(businessId: string): Promise<MailSuppliersResponse> {
+  return apiRequest(`/settings/${businessId}/mail-suppliers`);
+}
+
+export function addMailSupplier(
+  businessId: string,
+  payload: { sender: string; label?: string },
+): Promise<MailSuppliersResponse> {
+  return apiRequest(`/settings/${businessId}/mail-suppliers`, { method: "POST", body: JSON.stringify(payload) });
+}
+
+export function removeMailSupplier(businessId: string, supplierId: string): Promise<MailSuppliersResponse> {
+  return apiRequest(`/settings/${businessId}/mail-suppliers/${supplierId}`, { method: "DELETE" });
+}
+
+export function saveTaxNumber(businessId: string, taxNumber: string): Promise<MailSuppliersResponse> {
+  return apiRequest(`/settings/${businessId}/tax-number`, { method: "PATCH", body: JSON.stringify({ taxNumber }) });
 }
 
 export function disconnectInbox(

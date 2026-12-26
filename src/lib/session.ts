@@ -4,14 +4,33 @@ const ACTIVE_BUSINESS_ID_KEY = "sendtoamram.activeBusinessId";
 const RETURN_PATH_KEY = "sendtoamram.afterSignIn";
 const RETURN_PATHS = ["/dashboard", "/settings", "/onboarding"];
 
-export function rememberReturnPath(path: string): void {
-  if (RETURN_PATHS.includes(path)) window.sessionStorage.setItem(RETURN_PATH_KEY, path);
+// Longer than the sign-in link in the mail lives, short enough not to steer a later visit.
+const RETURN_PATH_MS = 30 * 60 * 1000;
+
+/** The page and its tab, and nothing else that stood in the address. */
+function cleanReturnPath(address: string): string | null {
+  const [path, query] = address.split("?");
+  if (!RETURN_PATHS.includes(path)) return null;
+  const tab = new URLSearchParams(query).get("tab");
+  return tab && /^[a-z]+$/.test(tab) ? `${path}?tab=${tab}` : path;
+}
+
+// Kept for the whole browser, not one tab: the sign-in link in the mail opens in a new one.
+export function rememberReturnPath(address: string): void {
+  const path = cleanReturnPath(address);
+  if (path) window.localStorage.setItem(RETURN_PATH_KEY, JSON.stringify({ path, at: Date.now() }));
 }
 
 export function takeReturnPath(): string {
-  const path = window.sessionStorage.getItem(RETURN_PATH_KEY) ?? "";
-  window.sessionStorage.removeItem(RETURN_PATH_KEY);
-  return RETURN_PATHS.includes(path) ? path : "/dashboard";
+  const saved = window.localStorage.getItem(RETURN_PATH_KEY);
+  window.localStorage.removeItem(RETURN_PATH_KEY);
+  try {
+    const { path, at } = JSON.parse(saved ?? "{}");
+    if (Date.now() - at < RETURN_PATH_MS) return cleanReturnPath(String(path)) ?? "/dashboard";
+  } catch {
+    // Not ours; the dashboard is always right.
+  }
+  return "/dashboard";
 }
 
 export function getActiveBusinessId(): string | null {

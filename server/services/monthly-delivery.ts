@@ -94,6 +94,7 @@ export async function deliverMonthlyReport(
             currency, issued_at AS "issuedAt", category, status, type
      FROM documents
      WHERE business_id = $1 AND issued_at >= $2 AND issued_at < $3 AND status <> 'IGNORED'
+       AND to_jsonb(documents) ->> 'mail_hold' IS NULL -- a mailed bill the owner has not approved
      ORDER BY issued_at ASC`,
     [biz.businessId, monthStart.toISOString(), nextMonth.toISOString()],
   );

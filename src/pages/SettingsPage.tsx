@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { Navigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, CreditCard, FileText, Mail, Plug, Plus, Trash2, User } from "lucide-react";
+import MailSuppliersCard from "@/components/MailSuppliersCard";
 import Navbar from "@/components/Navbar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -70,9 +71,10 @@ const SettingsPage = () => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(link.tab);
 
   useEffect(() => {
-    // Keep the address bar clean once the link has been read.
-    if (window.location.search) window.history.replaceState(null, "", "/settings");
-  }, []);
+    // Keep the account's id out of the address bar once the link has been read. The tab stays: a
+    // visitor who has to sign in first comes back to it.
+    window.history.replaceState(null, "", `/settings?tab=${activeTab}`);
+  }, [activeTab]);
 
   const [accountForm, setAccountForm] = useState({
     fullName: "",
@@ -329,8 +331,8 @@ const SettingsPage = () => {
                       title="חשבונות מייל מחוברים"
                       action={
                         <div className="flex flex-wrap gap-2">
-                          <Button variant="outline" size="sm" onClick={() => startOAuth("gmail")}>Gmail OAuth</Button>
-                          <Button variant="outline" size="sm" onClick={() => startOAuth("outlook")}>Outlook OAuth</Button>
+                          <Button variant="outline" size="sm" onClick={() => startOAuth("gmail")}>חיבור Gmail</Button>
+                          <Button variant="outline" size="sm" onClick={() => startOAuth("outlook")}>חיבור Outlook</Button>
                           <Button variant="coral" size="sm" onClick={() => connectImapMutation.mutate()}><Plus className="w-4 h-4" /> הוסף IMAP</Button>
                         </div>
                       }
@@ -372,6 +374,7 @@ const SettingsPage = () => {
                         {data.inboxes.length === 0 && <p className="text-sm text-muted-foreground">עדיין לא חוברו תיבות דואר.</p>}
                       </div>
                     </SettingsCard>
+                    <MailSuppliersCard businessId={businessId} />
                   </div>
                 )}
 

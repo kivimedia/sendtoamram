@@ -60,6 +60,35 @@ export function hebrewWordOrder(text: string): string {
   return text.replace(/[\u0590-\u05FF"']+(?: [\u0590-\u05FF"']+)+/g, (run) => run.split(" ").reverse().join(" "));
 }
 
+/**
+ * A receipt that came as the mail itself (Apple attaches no file), as a PDF. The same mail always
+ * gives the same bytes: the sender knows by them that this receipt already went out.
+ */
+export async function generateMailPdf(mail: {
+  from: string; subject: string; receivedAt: Date; text: string;
+}): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const fontPath = getFontPath();
+    const doc = new PDFDocument({
+      font: fontPath,
+      size: "A4",
+      margin: 50,
+      info: { Title: mail.subject, Author: mail.from, CreationDate: mail.receivedAt },
+    });
+    const chunks: Buffer[] = [];
+    doc.on("data", (chunk: Buffer) => chunks.push(chunk));
+    doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("error", reject);
+    doc.fontSize(14).fillColor("#111111").text(hebrewWordOrder(mail.subject));
+    doc.moveDown(0.3).fontSize(9).fillColor("#444444");
+    doc.text(`From: ${mail.from}`);
+    doc.text(`Received: ${mail.receivedAt.toISOString().slice(0, 16).replace("T", " ")} UTC`);
+    doc.moveDown(1).fontSize(10).fillColor("#111111");
+    for (const line of mail.text.slice(0, 8000).split("\n")) doc.text(hebrewWordOrder(line) || " ");
+    doc.end();
+  });
+}
+
 export async function generateMonthlyReport(
   businessId: string,
   monthKey: string,

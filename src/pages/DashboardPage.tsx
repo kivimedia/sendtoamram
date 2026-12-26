@@ -87,6 +87,20 @@ function formatDate(dateIso: string): string {
   return new Intl.DateTimeFormat("he-IL", { day: "numeric", month: "short", year: "numeric" }).format(new Date(dateIso));
 }
 
+// Why a mailed bill waits for the owner (server/services/mail-suppliers.ts, MailHold).
+const mailHoldText: Record<string, string> = {
+  unknown_sender: "ספק חדש. אחרי אישור, החשבוניות הבאות שלו ייקלטו לבד.",
+  unverified_sender: "לא הצלחנו לוודא שהמייל באמת הגיע מהשולח הזה.",
+  maybe_own: "ייתכן שזו חשבונית שהוצאת ללקוח, ולא הוצאה.",
+  reply: "המייל הוא תשובה או העברה, לא חשבונית ישירה מהספק.",
+  no_amount: "לא נמצא סכום לתשלום.",
+  no_file: "אין במייל קובץ. צריך להוריד את החשבונית מאתר הספק.",
+  several_files: "יש במייל כמה קבצים, ולא ברור מי מהם החשבונית.",
+  before_start: "החשבונית מתקופה שלפני תחילת האיסוף.",
+  unreadable: "לא הצלחנו לקרוא את המייל.",
+  paired: "אותו תשלום כבר נקלט ממסמך אחר, ולכן המסמך הזה לא נשלח.",
+};
+
 const DashboardPage = () => {
   const businessId = getActiveBusinessId();
   const [chatInput, setChatInput] = useState("");
@@ -286,9 +300,12 @@ const DashboardPage = () => {
   const statusMutation = useMutation({
     mutationFn: ({ documentId, status }: { documentId: string; status: "ignored" | "pending" }) =>
       updateDocument(businessId as string, documentId, { status }),
-    onSuccess: (_result, { status }) => {
+    onSuccess: (result, { status }) => {
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-      toast({ title: status === "ignored" ? "המסמך עבר ל'לא רלוונטי'" : "המסמך חזר לרשימה" });
+      toast({
+        title: status === "ignored" ? "המסמך עבר ל'לא רלוונטי'"
+          : result.status === "review" ? "המסמך חזר לרשימת הבדיקה" : "המסמך ברשימת הממתינות",
+      });
     },
     onError: () => {
       toast({ title: "שגיאה", description: "לא הצלחנו לעדכן את המסמך", variant: "destructive" });
@@ -556,6 +573,23 @@ const DashboardPage = () => {
                             <span className={`mt-1 inline-block px-2 py-0.5 rounded-md text-xs font-medium sm:hidden ${status.className}`}>
                               {status.label}
                             </span>
+                            {doc.mailHold && doc.status !== "sent" && (
+                              <div className="mt-2 text-sm text-foreground">
+                                <p>{mailHoldText[doc.mailHold] ?? mailHoldText.unknown_sender}</p>
+                                {doc.mailSender && <p dir="ltr" className="text-right text-foreground/80 break-all">{doc.mailSender}</p>}
+                                {doc.status === "review" && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="mt-2"
+                                    disabled={statusMutation.isPending}
+                                    onClick={() => statusMutation.mutate({ documentId: doc.id, status: "pending" })}
+                                  >
+                                    {doc.mailHold === "unknown_sender" ? "אישור החשבונית והספק" : "אישור החשבונית"}
+                                  </Button>
+                                )}
+                              </div>
+                            )}
                           </div>
                           <span className="font-display font-semibold text-foreground">{formatAmount(doc.amountCents, doc.currency)}</span>
                           <span className={`hidden sm:inline px-2 py-1 rounded-md text-xs font-medium ${status.className}`}>
