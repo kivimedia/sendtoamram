@@ -258,14 +258,23 @@ export type Verdict =
   | { keep: false; reason: string }
   | { keep: true; supplier: MailSupplier | null; hold: MailHold | null };
 
+/**
+ * A bill that is only a link ("your monthly invoice is ready, click here", as Cellcom sends) shows no amount, so the
+ * reader calls it no bill. From the exact address on the list the owner must hear of it, or the month is missed.
+ */
+const isLinkToBill = (mail: MailFacts, files: string, supplier: MailSupplier | null) =>
+  files === "none" && supplier !== null && !supplier.bodyIsReceipt && !isSharedSender(mail.envelope.address)
+  && supplier.sender === mail.envelope.address && /invoice|receipt|חשבונית|קבלה/i.test(mail.envelope.subject);
+
 /** The whole decision on a mail that was read. Unsure always means "wait for the owner". */
 export function judgeBill(mail: MailFacts, bill: BillFacts, files: "none" | "one" | "several", rules: MailRules): Verdict {
-  if (!bill.isBill) return { keep: false, reason: "not_a_bill" };
+  const { envelope } = mail;
+  const supplier = findSupplier(rules.suppliers, envelope.address, bill.issuer);
+  const linkOnly = !bill.isBill && isLinkToBill(mail, files, supplier);
+  if (!bill.isBill && !linkOnly) return { keep: false, reason: "not_a_bill" };
   const issuerTax = digitsOf(bill.issuerTaxNumber);
   if (bill.ownerIsIssuer || (issuerTax && issuerTax === rules.taxNumber)) return { keep: false, reason: "own_invoice" };
 
-  const { envelope } = mail;
-  const supplier = findSupplier(rules.suppliers, envelope.address, bill.issuer);
   const hold = ((): MailHold | null => {
     const issuer = plainName(bill.issuer ?? "");
     if (rules.ownNames.map(plainName).some((own) => own.length >= 4 && issuer.includes(own))) return "maybe_own";
@@ -274,6 +283,7 @@ export function judgeBill(mail: MailFacts, bill: BillFacts, files: "none" | "one
     // On a shared service only the issuer tells suppliers apart from the owner's own invoices.
     if (isSharedSender(envelope.address) && bill.ownerIsIssuer === null) return "maybe_own";
     if (envelope.isReply) return "reply";
+    if (linkOnly) return "no_file";
     if (bill.amountCents <= 0) return "no_amount";
     if (files === "several") return "several_files";
     if (files === "none" && !supplier.bodyIsReceipt) return "no_file";

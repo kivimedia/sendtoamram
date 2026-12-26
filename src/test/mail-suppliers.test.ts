@@ -290,6 +290,41 @@ describe("the 5-minute pickup", () => {
     expect((await docs()).map((d) => d.status)).toEqual(["PENDING", "PENDING"]);
   });
 
+  it("takes the invoice when one mail carries it together with its receipt, and keeps equal charges apart", async () => {
+    await setup({ suppliers: [{ sender: "invoice+statements@mail.ai.example", label: "AI" }] });
+    const from = '"AI, PBC" <invoice+statements@mail.ai.example>';
+    // The reader may call the same kind of mail an invoice one day and a receipt the next.
+    addMail({ from, subject: "Your receipt #1", at: "2026-12-07T08:00:00Z", pdfs: ["Invoice-AB12-0001.pdf", "Receipt-2654-5467.pdf"], bill: { type: "INVOICE", documentNumber: "AB12-0001" } });
+    addMail({ from, subject: "Your receipt #2", at: "2026-12-11T08:00:00Z", pdfs: ["Receipt-2932-7554.pdf", "Invoice-AB12-0002.pdf"], bill: { type: "RECEIPT", documentNumber: "AB12-0002" } });
+    await sync();
+    expect((await docs()).map((d) => [d.status, d.hold])).toEqual([["PENDING", null], ["PENDING", null]]);
+    expect((await q(`SELECT filename FROM document_files ORDER BY filename`)).map((f) => f.filename))
+      .toEqual(["Invoice-AB12-0001.pdf", "Invoice-AB12-0002.pdf"]);
+  });
+
+  it("still asks when a mail carries more than one invoice", async () => {
+    await setup();
+    addMail({ from: POWER, subject: "bills", pdfs: ["Invoice-1.pdf", "Invoice-2.pdf", "Receipt-1.pdf"] });
+    await sync();
+    expect(await docs()).toMatchObject([{ status: "REVIEW", hold: "several_files" }]);
+  });
+
+  it("shows the owner a listed address's bill that is only a link, and still drops its other mail", async () => {
+    await setup({ suppliers: [{ sender: "monthly@phoneinv.example", label: "סלולר" }, { sender: "@road.example", label: "כביש" }] });
+    const link = { pdf: false as const, bill: { isReceipt: false, amountCents: 0 } };
+    addMail({ from: "monthly@phoneinv.example", subject: "חשבונית לתקופה 10/11 - 10/12 מחכה לך", ...link });
+    addMail({ from: "monthly@phoneinv.example", subject: "מבצע לחג", ...link });
+    addMail({ from: "news@road.example", subject: "חשבונית דיגיטלית: מצטרפים וחוסכים", ...link });
+    addMail({ from: "monthly@phoneinv.example", subject: "חשבונית מזויפת", auth: null, ...link });
+    await sync();
+    expect(await docs()).toMatchObject([
+      { vendor: "סלולר", status: "REVIEW", hold: "no_file" }, { status: "REVIEW", hold: "unverified_sender" },
+    ]);
+    expect(await seen()).toMatchObject({ m2: "not_a_bill", m3: "not_a_bill" });
+    await switchOn();
+    expect((await toBot()).sent).toBe(0);
+  });
+
   it("saves nothing unread and loses nothing while the AI is down", async () => {
     await setup();
     await h.db.exec(`UPDATE inbox_connections SET gmail_history_id = 'h0'`);

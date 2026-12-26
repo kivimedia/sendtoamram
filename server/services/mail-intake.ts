@@ -51,14 +51,20 @@ export function bodyTextOf(payload: Part): string {
   return plain.length >= 40 ? plain : htmlToText(texts("text/html").join("\n")) || plain;
 }
 
-/** The bill's own file. Two PDFs where neither is clearly the bill is a question for the owner. */
-export function pickBillFile(payload: Part): { count: "none" | "one" | "several"; file: FileRef | null } {
+/**
+ * The bill's own file. Two PDFs where neither is clearly the bill is a question for the owner.
+ * paidInvoice: an invoice that came together with its own receipt (Anthropic and others who bill through Stripe).
+ */
+export function pickBillFile(payload: Part): { count: "none" | "one" | "several"; file: FileRef | null; paidInvoice?: boolean } {
   const files = allParts(payload)
     .filter((p) => p.filename && p.body?.attachmentId)
     .map((p) => ({ filename: p.filename!, mimeType: p.mimeType ?? "", attachmentId: p.body!.attachmentId! }));
   const pdfs = files.filter((f) => attachmentKind(f)?.kind === "pdf");
   const named = pdfs.filter((f) => /receipt|invoice|קבלה|חשבונית/i.test(f.filename));
   if (pdfs.length === 1 || named.length === 1) return { count: "one", file: named[0] ?? pdfs[0] };
+  const invoice = pdfs.find((f) => /^invoice[-_ ]/i.test(f.filename));
+  const receipt = pdfs.find((f) => /^receipt[-_ ]/i.test(f.filename));
+  if (pdfs.length === 2 && invoice && receipt) return { count: "one", file: invoice, paidInvoice: true };
   if (pdfs.length > 1) return { count: "several", file: named[0] ?? pdfs[0] };
   // Pictures are mostly logos: one counts only when its name says it is the bill.
   const image = files.find((f) => attachmentKind(f)?.kind === "image" && /receipt|invoice|קבלה|חשבונית/i.test(f.filename));
@@ -206,7 +212,9 @@ export async function takeInMail(
       }
     }
 
-    const type = ["INVOICE", "RECEIPT", "SUBSCRIPTION", "PAYMENT_CONFIRMATION"].includes(bill?.type ?? "") ? bill!.type : "INVOICE";
+    // An invoice that came with its receipt is already paid. Read as INVOICE one time and RECEIPT the next, two equal
+    // charges in one month would look like a bill and its payment, and one of them would be lost.
+    const type = picked.paidInvoice ? "RECEIPT" : ["INVOICE", "RECEIPT", "SUBSCRIPTION", "PAYMENT_CONFIRMATION"].includes(bill?.type ?? "") ? bill!.type : "INVOICE";
     const amountCents = Math.max(0, bill?.amountCents ?? 0);
     const currency = bill?.currency ?? "ILS";
     let pairedWith: string | null = null;
