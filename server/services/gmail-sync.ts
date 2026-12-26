@@ -425,9 +425,9 @@ export async function syncGmailInbox(
     throw new Error("OAuth connection not found");
   }
 
-  // Read before the mailbox is opened: when the rules cannot be read, nothing is.
-  const rules = await loadMailRules(inbox.businessId);
   const accessToken = await getValidAccessToken(oauth, store, env);
+  // Read before any mail is: when the rules cannot be read, this throws and nothing is opened.
+  const rules = await loadMailRules(inbox.businessId);
   if (rules) {
     const mappings = await store.getVendorCategoryMappings(inbox.businessId);
     // The owner is waiting on the page during a quick scan; the pickup goes on from there.

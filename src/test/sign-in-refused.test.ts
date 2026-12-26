@@ -46,7 +46,8 @@ beforeAll(async () => {
       status text CHECK (status IN ('CONNECTED', 'SYNCING', 'FAILED', 'DISCONNECTED')), auth_method text,
       oauth_connection_id uuid, last_sync_at timestamptz, gmail_history_id text,
       created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
-    CREATE TABLE documents (id uuid, business_id uuid, inbox_connection_id uuid, gmail_message_id text);
+    CREATE TABLE documents (id uuid PRIMARY KEY, business_id uuid, inbox_connection_id uuid, gmail_message_id text);
+    CREATE TABLE accountant_contacts (id uuid PRIMARY KEY, business_id uuid, name text, email text, phone text);
     CREATE TABLE vendor_category_mappings (business_id uuid, vendor_name_original text, category text);
     CREATE TABLE scan_jobs (id uuid, inbox_connection_id uuid, status text);
   `);

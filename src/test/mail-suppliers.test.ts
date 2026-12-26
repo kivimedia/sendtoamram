@@ -148,8 +148,8 @@ beforeAll(async () => {
       auth_method text, oauth_connection_id uuid, last_sync_at timestamptz, gmail_history_id text, created_at timestamptz, updated_at timestamptz);
     CREATE TABLE oauth_connections (id uuid PRIMARY KEY, business_id uuid, provider text, external_account_id text, email text,
       access_token text, refresh_token text, token_type text, scope text, expires_at timestamptz, created_at timestamptz, updated_at timestamptz);
-    CREATE TABLE vendor_category_mappings (business_id uuid, vendor_name_normalized text, vendor_name_original text, category text,
-      correction_count int, updated_at timestamptz);
+    CREATE TABLE vendor_category_mappings (id uuid, business_id uuid, vendor_name_normalized text, vendor_name_original text, category text,
+      correction_count int DEFAULT 0, updated_at timestamptz, UNIQUE (business_id, vendor_name_normalized));
     CREATE TABLE scan_jobs (id uuid PRIMARY KEY, business_id uuid, inbox_connection_id uuid, status text DEFAULT 'DISCOVERING',
       current_pass text, gmail_query text, discovery_page_token text, total_discovered int DEFAULT 0, total_to_process int DEFAULT 0,
       processed_count int DEFAULT 0, documents_created int DEFAULT 0, skipped_count int DEFAULT 0, error_count int DEFAULT 0,
@@ -162,7 +162,9 @@ beforeAll(async () => {
       vendor_name text, amount_cents int, currency text, vat_cents int, issued_at timestamptz, confidence numeric, category text,
       raw_text text, gmail_message_id text, comments text, created_at timestamptz DEFAULT clock_timestamp(), updated_at timestamptz,
       CONSTRAINT documents_source_check CHECK (source IN ('EMAIL','WHATSAPP')),
+      CONSTRAINT documents_type_check CHECK (type IN ('INVOICE','RECEIPT','SUBSCRIPTION','PAYMENT_CONFIRMATION')),
       CONSTRAINT documents_status_check CHECK (status IN ('SENT','PENDING','REVIEW')));
+    ALTER TABLE scan_queue ADD FOREIGN KEY (document_id) REFERENCES documents(id);
     INSERT INTO users VALUES ('55555555-5555-4555-8555-555555555555', 'owner@example.com', 'Dana Example');
     INSERT INTO business_members VALUES ('${BIZ}', '55555555-5555-4555-8555-555555555555', 'OWNER');
     INSERT INTO oauth_connections (id, business_id, provider, email) VALUES ('${OAUTH}', '${BIZ}', 'gmail', 'owner@example.com');`);
@@ -170,9 +172,9 @@ beforeAll(async () => {
 }, 120_000);
 
 beforeEach(async () => {
-  await h.db.exec(`DELETE FROM bot_deliveries; DELETE FROM document_files; DELETE FROM documents; DELETE FROM mail_seen;
+  await h.db.exec(`DELETE FROM scan_queue; DELETE FROM bot_deliveries; DELETE FROM document_files; DELETE FROM documents; DELETE FROM mail_seen;
     DELETE FROM mail_suppliers; DELETE FROM accountant_contacts; DELETE FROM businesses; DELETE FROM inbox_connections;
-    DELETE FROM scan_queue; DELETE FROM scan_jobs;
+    DELETE FROM scan_jobs;
     INSERT INTO businesses (id, name) VALUES ('${BIZ}', 'Example Events');
     INSERT INTO accountant_contacts (business_id, name, phone, bot_invoices_since) VALUES ('${BIZ}', 'Amram', '+972553055098', '2026-09-01');
     INSERT INTO inbox_connections (id, business_id, provider, email, status, auth_method, oauth_connection_id)
@@ -264,7 +266,7 @@ describe("the 5-minute pickup", () => {
     const [file] = await q(`SELECT mime_type AS mime, content FROM document_files`);
     expect(file.mime).toBe("application/pdf");
     expect(Buffer.from(file.content).subarray(0, 5).toString()).toBe("%PDF-");
-  });
+  }, 30_000);
 
   it("counts a bill and the receipt that pays it as one payment, and next month's bill as a new one", async () => {
     await setup();

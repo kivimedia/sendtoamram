@@ -122,8 +122,8 @@ export async function processRegexBatch(scanJobId: string): Promise<{ processed:
     return { processed: 0, created: 0, done: true };
   }
 
-  const rules = await loadMailRules(inbox.businessId);
   const accessToken = await getValidAccessToken(oauth, store, env);
+  const rules = await loadMailRules(inbox.businessId);
   const startTime = Date.now();
 
   // Claim a batch of pending messages

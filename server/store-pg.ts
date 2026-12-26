@@ -1530,7 +1530,13 @@ export class AppStorePg {
   /** Takes back what a scan saved and the AI then called "not a bill", unless the owner touched it. */
   async deleteScannedDocument(businessId: string, documentId: string): Promise<void> {
     await this.query(
-      `DELETE FROM documents WHERE business_id = $1 AND id = $2 AND source = 'EMAIL' AND status = 'PENDING' AND comments IS NULL`,
+      // The scan queue points at the document; its link is cleared in the same statement.
+      `WITH gone AS (
+         DELETE FROM documents
+         WHERE business_id = $1 AND id = $2 AND source = 'EMAIL' AND status = 'PENDING' AND comments IS NULL
+         RETURNING id
+       )
+       UPDATE scan_queue SET document_id = NULL WHERE document_id IN (SELECT id FROM gone)`,
       [businessId, documentId],
     );
   }

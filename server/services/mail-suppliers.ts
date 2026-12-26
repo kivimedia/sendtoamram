@@ -54,6 +54,10 @@ let schemaReady: Promise<void> | null = null;
 export function ensureMailSchema(): Promise<void> {
   schemaReady ??= (async () => {
     await ensureAdInvoiceSchema();
+    // The mailboxes are read every 5 minutes, and altering tables locks them. mail_seen is made last,
+    // so once it is there the rest is too (a later change here needs its own check).
+    const ready = await pool.query<{ done: boolean }>(`SELECT to_regclass('mail_seen') IS NOT NULL AS done`);
+    if (ready.rows[0]?.done) return;
     // NULL = nobody decided yet; see loadMailRules.
     await pool.query(`ALTER TABLE businesses ADD COLUMN IF NOT EXISTS mail_suppliers_only boolean`);
     await pool.query(`ALTER TABLE businesses ADD COLUMN IF NOT EXISTS mail_read_since timestamptz`);

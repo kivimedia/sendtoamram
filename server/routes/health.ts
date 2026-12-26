@@ -68,7 +68,7 @@ export async function registerHealthRoutes(app: FastifyInstance): Promise<void> 
   // One real AI read of a fixed sample receipt, so a broken reader shows up as a
   // failed check instead of thousands of receipts silently saved at 0.
   registerCron(app, "/cron/ai-selftest", "AI self-test", async () => {
-    const { extractInvoiceFromText, isAiEnabled, AI_SELFTEST_BUSINESS_ID } = await import("../services/ai");
+    const { extractInvoiceFromText, isAiEnabled, readMailBill, AI_SELFTEST_BUSINESS_ID } = await import("../services/ai");
     if (!isAiEnabled()) return { ai: "disabled", model: env.AI_MODEL_CHEAP };
     const receipt = [
       "From: Example Cloud Ltd <billing@example.com>",
@@ -84,7 +84,13 @@ export async function registerHealthRoutes(app: FastifyInstance): Promise<void> 
     try {
       const a = await extractInvoiceFromText(AI_SELFTEST_BUSINESS_ID, receipt);
       const b = await extractInvoiceFromText(AI_SELFTEST_BUSINESS_ID, notReceipt);
+      const own = await readMailBill(AI_SELFTEST_BUSINESS_ID, {
+        header: "From: Invoices <no-reply@example.com>\nSubject: Tax invoice 1044",
+        text: "Example Events, VAT no. 512345678\nTax invoice 1044\nTo: Cohen Family\nTotal: 2500 ILS\nDate: 08/12/2026",
+        file: null,
+      }, { names: ["Example Events"], taxNumber: "512345678", addresses: ["owner@example.com"] });
       const checks = {
+        ownInvoiceIsSpotted: own.ownerIsIssuer === true,
         receiptAmount: a.amountCents === 1000,
         receiptCurrency: a.currency === "USD",
         receiptIsReceipt: a.isReceipt !== false,
